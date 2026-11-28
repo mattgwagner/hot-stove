@@ -7,7 +7,7 @@ import { standings } from "../sim.js";
 import { onTheClock } from "../draft.js";
 import { isTradeWindowOpen, tradeDeadlineDay } from "../trade.js";
 import { h, table, section } from "./dom.js";
-import { app, ui } from "./store.js";
+import { app, ui, layout } from "./store.js";
 import { money, season, statYear, plink, teamChip, warText, rate3, avg, era, ipDisplay } from "./format.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
@@ -15,6 +15,7 @@ import { money, season, statYear, plink, teamChip, warText, rate3, avg, era, ipD
 
 /** @param {GameState} state */
 export function dashboard(state) {
+	if (layout.phone) return feed(state);
 	return h(
 		"div",
 		{ class: "dash" },
@@ -23,6 +24,66 @@ export function dashboard(state) {
 		h("div", { class: "dash-col" }, newsBlock(state)),
 	);
 }
+
+/**
+ * The phone front office: one column, read top to bottom. What's next and your
+ * record, the clubs around you, the last sim, then news.
+ * @param {GameState} state
+ */
+function feed(state) {
+	const team = getTeam(state, state.userTeamId);
+	const rows = standings(state).map((r, i) => ({ ...r, rank: i + 1 }));
+	const played = rows.some((r) => r.wins + r.losses > 0);
+	const last = state.history.at(-1);
+	const src = played || !last ? rows : last.standings.map((r, i) => ({ teamId: r.teamId, wins: r.wins, losses: r.losses, gb: (last.standings[0].wins - r.wins + r.losses - last.standings[0].losses) / 2, rank: i + 1 }));
+	const i = Math.max(0, src.findIndex((r) => r.teamId === team.id));
+	const from = Math.max(0, Math.min(i - 2, src.length - 5));
+	const near = src.slice(from, from + 5);
+	const me = src[i];
+	const pay = payroll(state, team.id);
+	const ls = state.lastSim;
+	const ranked = played || !!last;
+	const recLine = h("div", { class: "feed-rec" },
+		h("span", { class: "big-rec" }, me ? `${me.wins}–${me.losses}` : "0–0"),
+		h("span", { class: "feed-rec-facts" },
+			me && ranked ? h("span", null, `${played ? "" : `${last.year} final: `}${me.rank}${suffix(me.rank)} of ${src.length}${me.gb === 0 ? ", first place" : `, ${me.gb.toFixed(1)} GB`}`) : h("span", null, `${state.year}: no games yet`),
+			h("span", { class: pay > team.budget ? "neg" : "dim" }, `Payroll ${money(pay)} of ${money(team.budget)}`),
+		),
+	);
+	return h(
+		"div",
+		{ class: "dash feed" },
+		h("div", { class: "feed-top" }, recLine, nextUp(state)),
+		!ranked ? null : section(
+			played ? "Around you in the standings" : `Around you, ${last.year}`,
+			h("button", { type: "button", class: "link", onclick: () => ui(() => { app.view = "league"; app.scratch.league = { ...(app.scratch.league || {}), tab: "standings" }; }) }, "Full standings"),
+			table("feed-standings", [
+				{ key: "rank", label: "#", num: true, nosort: true, cell: (r) => r.rank },
+				{ key: "team", label: "Club", nosort: true, cell: (r) => h("span", null, teamChip(state, r.teamId), " ", getTeam(state, r.teamId).city) },
+				{ key: "w", label: "W", num: true, nosort: true, cell: (r) => r.wins },
+				{ key: "l", label: "L", num: true, nosort: true, cell: (r) => r.losses },
+				{ key: "gb", label: "GB", num: true, nosort: true, cell: (r) => (r.gb === 0 ? "—" : r.gb.toFixed(1)) },
+			], near, { rowClass: (r) => [r.teamId === team.id ? "mine" : "", r.rank === CONFIG.playoffTeams ? "cutline" : ""].filter(Boolean).join(" ") || undefined }),
+			h("p", { class: "dim small" }, `Top ${CONFIG.playoffTeams} make the playoffs (red line).`),
+		),
+		ls
+			? section(
+					"Last sim",
+					h("button", { type: "button", class: "link", onclick: () => ui(() => (app.view = "sim")) }, "Open it"),
+					h("p", { class: "feed-sim" },
+						h("b", { class: ls.wins >= ls.losses ? "up" : "down" }, `${ls.wins}–${ls.losses}`),
+						` ${ls.toDay - ls.fromDay === 1 ? `on day ${ls.fromDay}` : `over days ${ls.fromDay}–${ls.toDay - 1}`}`,
+						ls.streak ? `, streak ${ls.streak}` : "",
+						ls.seasonOver ? ". The regular season is over." : ".",
+					),
+				)
+			: null,
+		newsBlock(state, 20),
+	);
+}
+
+/** @param {number} n */
+const suffix = (n) => (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
 
 /** Standings table (shared with the League screen). @param {GameState} state @param {boolean} [compact] */
 export function standingsBlock(state, compact = false) {
@@ -133,12 +194,12 @@ function nextUp(state) {
 	);
 }
 
-/** @param {GameState} state */
-function newsBlock(state) {
+/** @param {GameState} state @param {number} [n] */
+function newsBlock(state, n = 40) {
 	return section(
 		"News",
 		null,
-		h("ol", { class: "news" }, newsLines(state).slice(0, 40).map((n) => h("li", null, n))),
+		h("ol", { class: "news" }, newsLines(state).slice(0, n).map((x) => h("li", null, x))),
 	);
 }
 

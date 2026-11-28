@@ -7,7 +7,8 @@ import { fullName, posLabel, HITTER_KEYS, PITCHER_KEYS } from "../players.js";
 import { h, table, section, seg } from "./dom.js";
 import { act, ui, scratch } from "./store.js";
 import { money, moneyDelta, plink, bioCols, gradeCols, contractCols, kindLabel } from "./format.js";
-import { menuCol } from "./roster.js";
+import { menuCol, dotsButton } from "./roster.js";
+import { playerCard, dealText } from "./cards.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
 /** @typedef {import("../types.js").Player} Player */
@@ -48,31 +49,30 @@ function contracts(state, sc) {
 			{ key: "sal", label: "Award", num: true, sort: (c) => c.salary, cell: (c) => h("b", null, money(c.salary)) },
 			{ key: "raise", label: "Raise", num: true, sort: (c) => c.salary - c.prevSalary, cell: (c) => moneyDelta(c.salary - c.prevSalary) },
 			{ key: "war", label: "Proj WAR", title: "Projected WAR next season", num: true, rule: true, sort: (c) => c.war, cell: (c) => c.war.toFixed(1) },
-			{
-				key: "nt",
-				label: "",
-				nosort: true,
-				cls: "act",
-				cell: (c) =>
-					!inOff
-						? h("span", { class: "dim small" }, "set")
-						: sc.confirmNT === c.playerId
-							? h("span", { class: "row" },
-									h("button", { type: "button", class: "danger small", onclick: () => act((s) => nonTender(s, c.playerId), `${fullName(state.players[c.playerId])} non-tendered.`) }, "Confirm non-tender"),
-									h("button", { type: "button", class: "small", onclick: () => ui(() => (sc.confirmNT = null)) }, "Keep"),
-								)
-							: h("button", { type: "button", class: "small", onclick: () => ui(() => (sc.confirmNT = c.playerId)) }, "Non-tender…"),
-			},
+			{ key: "nt", label: "", nosort: true, cls: "act", cell: ntCell },
 		],
 		cases,
-		{ defaultSort: { key: "sal", dir: -1 }, empty: inOff ? "No arbitration cases this winter." : "Arbitration is set in the offseason." },
+		{ defaultSort: { key: "sal", dir: -1 }, key: true, empty: inOff ? "No arbitration cases this winter." : "Arbitration is set in the offseason.", card: (c) => {
+			const p = state.players[c.playerId];
+			return playerCard(state, p, { meta: [`arb year ${c.arbYear}`], stats: h("span", null, `was ${money(c.prevSalary)} · projected ${c.war.toFixed(1)} WAR`), money: h("span", null, h("span", { class: "dim" }, "award "), h("b", null, money(c.salary))), act: ntCell(c) });
+		} },
 	);
+	/** The non-tender control, with an inline confirm. @param {any} c */
+	function ntCell(c) {
+		if (!inOff) return h("span", { class: "dim small" }, "set");
+		if (sc.confirmNT !== c.playerId) return h("button", { type: "button", class: "small", onclick: () => ui(() => (sc.confirmNT = c.playerId)) }, "Non-tender…");
+		return h("span", { class: "row" },
+			h("button", { type: "button", class: "danger small", onclick: () => act((s) => nonTender(s, c.playerId), `${fullName(state.players[c.playerId])} non-tendered.`) }, "Confirm non-tender"),
+			h("button", { type: "button", class: "small", onclick: () => ui(() => (sc.confirmNT = null)) }, "Keep"),
+		);
+	}
 
+	const thenText = (/** @type {Player} */ p) => (p.service + 1 >= 6 ? h("span", { class: "neg" }, "free agent") : p.service + 1 >= CONFIG.preArbYears ? "arbitration" : "pre-arb");
 	const expTable = table(
 		"off-exp",
-		[...bioCols(state), ...gradeCols(state), ...contractCols(), { key: "next", label: "Then", title: `What happens when this deal ends after ${nextYr}`, sort: (p) => p.service, cell: (p) => (p.service + 1 >= 6 ? h("span", { class: "neg" }, "free agent") : p.service + 1 >= CONFIG.preArbYears ? "arbitration" : "pre-arb") }, menuCol()],
+		[...bioCols(state), ...gradeCols(state), ...contractCols(), { key: "next", label: "Then", title: `What happens when this deal ends after ${nextYr}`, sort: (p) => p.service, cell: thenText }, menuCol()],
 		expiring,
-		{ defaultSort: { key: "ovr", dir: -1 }, empty: "No deals end after this season." },
+		{ defaultSort: { key: "ovr", dir: -1 }, key: true, empty: "No deals end after this season.", card: (p) => playerCard(state, p, { meta: [kindLabel(p.contract)], stats: h("span", null, "then ", thenText(p)), money: dealText(p), act: dotsButton(p) }) },
 	);
 
 	const candTable = table(
@@ -86,7 +86,10 @@ function contracts(state, sc) {
 			menuCol(),
 		],
 		cands,
-		{ defaultSort: { key: "ovr", dir: -1 }, limit: 40, empty: "No extension candidates." },
+		{ defaultSort: { key: "ovr", dir: -1 }, limit: 40, key: true, empty: "No extension candidates.", card: (p) => {
+			const a = extensionAsk(state, p.id);
+			return playerCard(state, p, { meta: [kindLabel(p.contract), `svc ${p.service}`], stats: h("span", null, "now ", dealText(p)), money: a ? h("span", null, h("span", { class: "dim" }, "asks "), `${a.years} × ${money(a.salary)}`) : "—", act: dotsButton(p) });
+		} },
 	);
 
 	return h(
@@ -94,7 +97,7 @@ function contracts(state, sc) {
 		null,
 		state.phase !== "offseason" ? h("p", { class: "dim small" }, state.phase === "freeagency" ? "Non-tenders still work during free agency." : "Arbitration and non-tenders happen in the offseason. Extensions work any time on a player under team control.") : null,
 		section(`Arbitration (${cases.length})`, h("span", { class: "dim" }, "Non-tender a case and he walks with nothing owed"), arb),
-		section(`Deals ending after ${nextYr} (${expiring.length})`, h("span", { class: "dim" }, "Use ⋯ to extend"), expTable),
+		section(`Deals ending after ${nextYr} (${expiring.length})`, h("span", { class: "dim" }, "Use ⋯ on a player to extend him"), expTable),
 		section(`Extension candidates (${cands.length})`, h("span", { class: "dim" }, "Players under team control or in their last year"), candTable),
 	);
 }

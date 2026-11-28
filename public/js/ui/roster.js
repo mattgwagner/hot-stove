@@ -3,10 +3,11 @@
 // release with dead money, extend, non-tender, trade block).
 import { CONFIG } from "../config.js";
 import { getTeam, rosterCounts, orgPlayers, promote, demote, swapLevels, release, extend, extensionAsk, nonTender, contractYear } from "../contracts.js";
-import { fullName, overall } from "../players.js";
-import { h, table, section } from "./dom.js";
-import { app, act, ui } from "./store.js";
+import { fullName, overall, posLabel } from "../players.js";
+import { h, frag, table, section } from "./dom.js";
+import { app, act, ui, layout } from "./store.js";
 import { money, bioCols, gradeCols, ratingCols, batCols, pitCols, contractCols, statYear, kindLabel } from "./format.js";
+import { playerCard, dealText, dealKind, keyStats } from "./cards.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
 /** @typedef {import("../types.js").Player} Player */
@@ -23,10 +24,11 @@ export function rosterScreen(state) {
 	const farmH = org.filter((p) => p.level === "FARM" && p.type === "H");
 	const farmP = org.filter((p) => p.level === "FARM" && p.type === "P");
 	const yrNote = yr !== state.year ? ` (stats: ${yr})` : "";
+	const card = (/** @type {Player} */ p) => playerCard(state, p, { meta: [dealKind(p)], stats: keyStats(state, p, yr), money: dealText(p), act: dotsButton(p) });
 	const hit = (/** @type {string} */ id, /** @type {Player[]} */ rows, /** @type {boolean} */ farm) =>
-		table(id, [...bioCols(state), ...gradeCols(state), ...ratingCols(state, "H"), ...(farm ? [] : batCols(state, yr)), ...contractCols(), menuCol()], rows, { defaultSort: { key: farm ? "pot" : "ovr", dir: -1 }, rowClass: rowCls, empty: "Nobody here." });
+		table(id, [...bioCols(state), ...gradeCols(state), ...ratingCols(state, "H"), ...(farm ? [] : batCols(state, yr)), ...contractCols(), menuCol()], rows, { defaultSort: { key: farm ? "pot" : "ovr", dir: -1 }, rowClass: rowCls, empty: "Nobody here.", card, key: id === "r-mlbh" });
 	const pit = (/** @type {string} */ id, /** @type {Player[]} */ rows, /** @type {boolean} */ farm) =>
-		table(id, [...bioCols(state), ...gradeCols(state), ...ratingCols(state, "P"), ...(farm ? [] : pitCols(state, yr)), ...contractCols(), menuCol()], rows, { defaultSort: { key: farm ? "pot" : "ovr", dir: -1 }, rowClass: rowCls, empty: "Nobody here." });
+		table(id, [...bioCols(state), ...gradeCols(state), ...ratingCols(state, "P"), ...(farm ? [] : pitCols(state, yr)), ...contractCols(), menuCol()], rows, { defaultSort: { key: farm ? "pot" : "ovr", dir: -1 }, rowClass: rowCls, empty: "Nobody here.", card, key: id === "r-mlbp" });
 
 	const mlbBad = c.mlb !== CONFIG.mlbRoster || c.mlbPitchers < CONFIG.mlbMinPitchers || c.mlbPitchers > CONFIG.mlbMaxPitchers;
 	return h(
@@ -41,7 +43,7 @@ export function rosterScreen(state) {
 				h("span", null, `40-man ${c.org}/40`),
 				app.tradeBlock.length ? h("span", null, `Trade block: ${app.tradeBlock.filter((id) => state.players[id]?.teamId === team.id).length}`) : null,
 			),
-			h("p", { class: "dim small" }, "Use ⋯ on a row to move, extend or release a player. Lineup, batting order and rotation are set automatically from the MLB roster."),
+			h("p", { class: "dim small" }, "Use ⋯ on a player to move, extend or release him. Lineup, batting order and rotation are set automatically from the MLB roster."),
 		),
 		section(`MLB hitters (${mlbH.length})${yrNote}`, null, hit("r-mlbh", mlbH, false)),
 		section(`MLB pitchers (${mlbP.length})${yrNote}`, null, pit("r-mlbp", mlbP, false)),
@@ -62,26 +64,24 @@ const rowCls = (p) => (app.tradeBlock.includes(p.id) ? "blocked" : undefined);
 
 /** The ⋯ column. @returns {import("./dom.js").Col<Player>} */
 export function menuCol() {
-	return {
-		key: "menu",
-		label: "",
-		nosort: true,
-		cls: "menucell",
-		cell: (p) =>
-			h("button", {
-				type: "button",
-				class: "dots",
-				"aria-label": `Actions for ${fullName(p)}`,
-				"aria-haspopup": "menu",
-				"data-menu": p.id,
-				onclick: (/** @type {MouseEvent} */ e) => {
-					const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
-					const w = 280;
-					const x = Math.max(8, Math.min(r.right - w, document.documentElement.clientWidth - w - 8)) + window.scrollX;
-					ui(() => (app.menu = app.menu?.id === p.id ? null : { id: p.id, x, y: r.bottom + window.scrollY + 2, mode: "menu" }));
-				},
-			}, "⋯"),
-	};
+	return { key: "menu", label: "", nosort: true, cls: "menucell", cell: (p) => dotsButton(p) };
+}
+
+/** The ⋯ button that opens a player's menu (a popover on desktop, a bottom sheet on touch). @param {Player} p */
+export function dotsButton(p) {
+	return h("button", {
+		type: "button",
+		class: "dots",
+		"aria-label": `Actions for ${fullName(p)}`,
+		"aria-haspopup": "menu",
+		"data-menu": p.id,
+		onclick: (/** @type {MouseEvent} */ e) => {
+			const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
+			const w = 280;
+			const x = Math.max(8, Math.min(r.right - w, document.documentElement.clientWidth - w - 8)) + window.scrollX;
+			ui(() => (app.menu = app.menu?.id === p.id ? null : { id: p.id, x, y: r.bottom + window.scrollY + 2, mode: "menu" }));
+		},
+	}, "⋯");
 }
 
 /** Can the user non-tender him right now? @param {GameState} state @param {Player} p */
@@ -137,11 +137,12 @@ export function playerMenu(state, m) {
 	} else if (m.mode === "extend") {
 		body = extendForm(state, p, m, set);
 	} else {
-		const item = (/** @type {string} */ label, /** @type {() => void} */ fn, disabled = false, title = "") =>
-			h("button", { type: "button", role: "menuitem", disabled, title: title || null, onclick: fn }, label);
+		// A disabled item says why in visible text (no hover tooltips on touch screens).
+		const item = (/** @type {string} */ label, /** @type {() => void} */ fn, disabled = false, why = "") =>
+			h("button", { type: "button", role: "menuitem", disabled, onclick: fn }, label, disabled && why ? h("span", { class: "why" }, why) : null);
 		const ext = mine ? extensionAsk(state, p.id) : null;
 		body = [
-			h("div", { class: "pmenu-title" }, fullName(p), h("span", { class: "dim" }, ` · ${p.level === "FARM" ? "farm" : p.level || "—"} · ${kindLabel(p.contract)}`)),
+			layout.touch ? null : h("div", { class: "pmenu-title" }, fullName(p), h("span", { class: "dim" }, ` · ${p.level === "FARM" ? "farm" : p.level || "—"} · ${kindLabel(p.contract)}`)),
 			item("Player card", () => ui(() => { app.panel = { kind: "player", id: p.id }; app.menu = null; })),
 			mine && p.level === "FARM"
 				? rosterCounts(state, p.teamId).mlb >= CONFIG.mlbRoster
@@ -164,7 +165,18 @@ export function playerMenu(state, m) {
 				: null,
 		];
 	}
-	return h("div", { class: "pmenu", role: "menu", style: `left:${m.x}px;top:${m.y}px`, id: "pmenu" }, body);
+	if (!layout.touch) return h("div", { class: "pmenu", role: "menu", style: `left:${m.x}px;top:${m.y}px`, id: "pmenu" }, body);
+	// Touch: a bottom sheet over a scrim (a tap on the scrim closes it via the global click handler).
+	return frag(
+		h("div", { class: "scrim", "aria-hidden": "true" }),
+		h("div", { class: "pmenu sheet", role: "menu", "aria-label": `Actions for ${fullName(p)}`, id: "pmenu" },
+			h("div", { class: "sheet-head" },
+				h("div", { class: "sheet-title" }, fullName(p), h("span", { class: "dim" }, ` · ${posLabel(p)} · ${p.level === "FARM" ? "farm" : p.level || "—"} · ${kindLabel(p.contract)}`)),
+				h("button", { type: "button", class: "x", "aria-label": "Close", onclick: () => ui(() => (app.menu = null)) }, "×"),
+			),
+			body,
+		),
+	);
 }
 
 /** @param {GameState} state @param {Player} p @param {Menu} m @param {(patch: Partial<Menu>) => void} set */

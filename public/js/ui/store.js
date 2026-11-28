@@ -44,6 +44,25 @@ export const app = {
 	renderFn: () => {},
 };
 
+/**
+ * Layout mode, from the input device and the viewport (main.js re-renders on change
+ * and mirrors these as classes on <html> for the stylesheet).
+ * - touch:   primary pointer is a finger (phones, tablets)
+ * - compact: touch, or a narrow window: compact top bar + bottom action bar
+ * - phone:   narrow enough that player tables become cards
+ */
+const mq = (/** @type {string} */ q) => (typeof matchMedia === "function" ? matchMedia(q) : null);
+export const MQ = {
+	touch: mq("(pointer: coarse)"),
+	compact: mq("(pointer: coarse), (max-width: 1100px)"),
+	phone: mq("(max-width: 700px)"),
+};
+export const layout = {
+	get touch() { return !!MQ.touch?.matches; },
+	get compact() { return !!MQ.compact?.matches; },
+	get phone() { return !!MQ.phone?.matches; },
+};
+
 /** Scratch object for one screen (created on first use). @param {string} key */
 export function scratch(key) {
 	if (!app.scratch[key]) app.scratch[key] = {};

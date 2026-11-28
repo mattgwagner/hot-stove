@@ -8,6 +8,7 @@ import { fullName } from "../players.js";
 import { h, table, section, seg } from "./dom.js";
 import { act, ui, scratch, flash } from "./store.js";
 import { money, bioCols, gradeCols, warCol, plink, teamChip, statYear } from "./format.js";
+import { playerCard, keyStats } from "./cards.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
 /** @typedef {import("../types.js").Player} Player */
@@ -36,8 +37,27 @@ export function faScreen(state) {
 		warCol(state, yr),
 		{ key: "ask", label: "Ask", title: open ? "Asking terms this round (they fall each round)" : "One-year asking price", num: true, sort: (p) => faAsk(state, p.id).salary, cell: (p) => { const a = faAsk(state, p.id); return `${a.years} × ${money(a.salary)}`; } },
 		{ key: "offer", label: "Your offer", sort: (p) => myOffers.find((/** @type {any} */ o) => o.playerId === p.id)?.salary ?? 0, cell: (p) => { const o = myOffers.find((/** @type {any} */ o) => o.playerId === p.id); return o ? h("span", { class: "tag" }, `${o.years} × ${money(o.salary)}`) : ""; } },
-		{ key: "act", label: "", nosort: true, cls: "act", cell: (p) => h("button", { type: "button", class: "small", "data-pid": p.id, disabled: !canOffer, title: why || null, onclick: () => ui(() => { sc.offerFor = p.id; sc.msg = null; const a = faAsk(state, p.id); sc.years = a.years; sc.salary = a.salary; }) }, open ? "Offer" : "Sign") },
+		{ key: "act", label: "", nosort: true, cls: "act", cell: (p) => offerBtn(p) },
 	];
+	/** @param {Player} p */
+	function offerBtn(p) {
+		return h("button", { type: "button", class: "small", "data-pid": p.id, "data-act": "offer", disabled: !canOffer, title: why || null, onclick: () => {
+			ui(() => { sc.offerFor = p.id; sc.msg = null; const a = faAsk(state, p.id); sc.years = a.years; sc.salary = a.salary; });
+			// The offer form renders above the list: bring it into view.
+			document.getElementById("offer-box")?.scrollIntoView({ block: "nearest" });
+		} }, open ? "Offer" : "Sign");
+	}
+	/** @param {Player} p */
+	const card = (p) => {
+		const a = faAsk(state, p.id);
+		const o = myOffers.find((/** @type {any} */ x) => x.playerId === p.id);
+		return playerCard(state, p, {
+			meta: [o ? h("span", { class: "tag" }, `your offer ${o.years} × ${money(o.salary)}`) : null],
+			stats: keyStats(state, p, yr),
+			money: h("span", null, h("span", { class: "dim" }, "asks "), `${a.years} × ${money(a.salary)}`),
+			act: offerBtn(p),
+		});
+	};
 
 	const target = sc.offerFor && state.players[sc.offerFor] && !state.players[sc.offerFor].teamId ? state.players[sc.offerFor] : null;
 	const lastRound = fa && fa.round > 0 ? fa.signed.filter((/** @type {any} */ s) => s.round === fa.round - 1) : [];
@@ -63,7 +83,7 @@ export function faScreen(state) {
 					{ key: "y", label: "Years", num: true, sort: (o) => o.years, cell: (o) => o.years },
 					{ key: "s", label: "Salary", num: true, sort: (o) => o.salary, cell: (o) => money(o.salary) },
 					{ key: "a", label: "His ask", num: true, cell: (o) => { const a = faAsk(state, o.playerId); return `${a.years} × ${money(a.salary)}`; } },
-					{ key: "w", label: "", nosort: true, cell: (o) => h("button", { type: "button", class: "small", onclick: () => act((s) => withdrawOffer(s, me.id, o.playerId), "Offer withdrawn.") }, "Withdraw") },
+					{ key: "w", label: "", nosort: true, cell: (o) => h("button", { type: "button", class: "small", "aria-label": `Withdraw offer to ${fullName(state.players[o.playerId])}`, onclick: () => act((s) => withdrawOffer(s, me.id, o.playerId), "Offer withdrawn.") }, "Withdraw") },
 				], myOffers))
 			: null,
 		fa && fa.round > 0 && state.phase === "freeagency"
@@ -72,7 +92,7 @@ export function faScreen(state) {
 		section(
 			`Available (${pool.length})`,
 			seg([{ label: "All", value: "all" }, { label: "Hitters", value: "H" }, { label: "Pitchers", value: "P" }], filter, (v) => ui(() => (sc.filter = v))),
-			table("fa-pool", cols, pool, { defaultSort: { key: "ovr", dir: -1 }, limit: 200, rowClass: (p) => (myOffers.some((/** @type {any} */ o) => o.playerId === p.id) ? "picked" : undefined), empty: "No free agents available." }),
+			table("fa-pool", cols, pool, { defaultSort: { key: "ovr", dir: -1 }, limit: 200, card, key: true, rowClass: (p) => (myOffers.some((/** @type {any} */ o) => o.playerId === p.id) ? "picked" : undefined), empty: "No free agents available." }),
 		),
 		fa && fa.signed.length && state.phase === "freeagency" ? section(`All signings this winter (${fa.signed.length})`, null, signedTable(state, "fa-all", fa.signed)) : null,
 	);

@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 import { getTeam } from "../contracts.js";
 import { standings } from "../sim.js";
 import { h, table, section } from "./dom.js";
-import { app, ui, scratch } from "./store.js";
+import { app, ui, scratch, layout } from "./store.js";
 import { teamChip, rate3 } from "./format.js";
 import { newsLines } from "./dashboard.js";
 
@@ -56,7 +56,7 @@ export function simReport(state) {
 			),
 		),
 		ls.seasonOver
-			? h("p", { class: "simhead-note" }, me && me.rank <= CONFIG.playoffTeams ? "You're in the playoffs. Play them from the top bar." : "You missed the playoffs. Play them out, then it's draft time.")
+			? h("p", { class: "simhead-note" }, me && me.rank <= CONFIG.playoffTeams ? `You're in the playoffs. Play them from the ${layout.compact ? "bar below" : "top bar"}.` : "You missed the playoffs. Play them out, then it's draft time.")
 			: null,
 	);
 

@@ -7,8 +7,9 @@ import { availableProspects, onTheClock, makePick } from "../draft.js";
 import * as G from "../game.js";
 import { fullName } from "../players.js";
 import { h, table, section, seg } from "./dom.js";
-import { act, ui, scratch } from "./store.js";
+import { act, ui, scratch, layout } from "./store.js";
 import { money, bioCols, gradeCols, ratingCols, plink, teamChip, view, rangeText, RATING_LABEL } from "./format.js";
+import { playerCard } from "./cards.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
 /** @typedef {import("../types.js").Player} Player */
@@ -29,14 +30,9 @@ export function draftScreen(state) {
 	const cols = [...bioCols(state), ...gradeCols(state, filter === "all")];
 	if (filter !== "all") cols.push(...ratingCols(state, /** @type {"H"|"P"} */ (filter)));
 	if (filter === "all") cols.push({ key: "tools", label: "Best tool (now)", nosort: true, cell: (p) => bestTool(state, p) });
-	if (myTurn)
-		cols.unshift({
-			key: "draft",
-			label: "",
-			nosort: true,
-			cls: "act",
-			cell: (p) => h("button", { type: "button", class: "small draft-btn", "data-pid": p.id, onclick: () => act((s) => { const r = makePick(s, s.userTeamId, p.id); if (r.ok) G.draftContinue(s); return r; }, `You drafted ${fullName(p)}.`) }, "Draft"),
-		});
+	const draftBtn = (/** @type {Player} */ p) => h("button", { type: "button", class: "small draft-btn", "data-pid": p.id, onclick: () => act((s) => { const r = makePick(s, s.userTeamId, p.id); if (r.ok) G.draftContinue(s); return r; }, `You drafted ${fullName(p)}.`) }, "Draft");
+	if (myTurn) cols.unshift({ key: "draft", label: "", nosort: true, cls: "act", cell: draftBtn });
+	const card = (/** @type {Player} */ p) => playerCard(state, p, { stats: h("span", null, h("span", { class: "dim" }, "Best tool "), bestTool(state, p)), act: myTurn ? draftBtn(p) : null });
 
 	const picks = live && d ? d.picks.filter((/** @type {any} */ pk) => pk.playerId) : [];
 	const mine = d ? d.picks.filter((/** @type {any} */ pk) => pk.teamId === state.userTeamId) : [];
@@ -52,9 +48,9 @@ export function draftScreen(state) {
 			? h("div", { class: "clock" + (myTurn ? " me" : ""), id: "draft-clock" },
 					clock
 						? myTurn
-							? `You're on the clock: round ${clock.round}, pick ${clock.pick} (#${clock.overall} overall). Click Draft on a row.`
+							? `You're on the clock: round ${clock.round}, pick ${clock.pick} (#${clock.overall} overall). ${layout.touch ? "Tap" : "Click"} Draft on a player.`
 							: `${getTeam(state, clock.teamId).city} on the clock: round ${clock.round}, pick ${clock.pick}`
-						: "The draft is complete. Start the offseason from the top bar.",
+						: `The draft is complete. Start the offseason from the ${layout.compact ? "bar below" : "top bar"}.`,
 				)
 			: h("p", { class: "dim small" }, state.phase === "offseason" || state.phase === "freeagency" ? "The next class is announced when spring training opens." : `The draft follows the playoffs: ${CONFIG.draftRounds} rounds, reverse order of the standings. Scout the class all season.`),
 		h(
@@ -63,7 +59,7 @@ export function draftScreen(state) {
 			section(
 				`Available (${pool.length})`,
 				seg([{ label: "All", value: "all" }, { label: "Hitters", value: "H" }, { label: "Pitchers", value: "P" }], filter, (v) => ui(() => (sc.filter = v))),
-				table("draft-board", cols, rows, { defaultSort: { key: "pot", dir: -1 }, empty: pool.length ? "No one matches." : "No class to show right now." }),
+				table("draft-board", cols, rows, { defaultSort: { key: "pot", dir: -1 }, card, key: true, empty: pool.length ? "No one matches." : "No class to show right now." }),
 			),
 			live
 				? h("div", null,
@@ -114,6 +110,6 @@ function scouting(state) {
 			},
 			"scout-seg",
 		),
-		h("span", { class: "dim small" }, `${money(team.scoutLevel * CONFIG.scoutCostPerLevel)}/yr against payroll. Higher levels narrow every range you see.`),
+		h("span", { class: "dim small" }, `Level ${team.scoutLevel}: ${money(team.scoutLevel * CONFIG.scoutCostPerLevel)}/yr against payroll. Each level costs ${money(CONFIG.scoutCostPerLevel)}/yr; higher levels narrow every range you see.`),
 	);
 }

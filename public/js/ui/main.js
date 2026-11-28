@@ -4,9 +4,9 @@
 import * as G from "../game.js";
 import { getTeam } from "../contracts.js";
 import { h } from "./dom.js";
-import { app, ui } from "./store.js";
+import { app, ui, layout, MQ } from "./store.js";
 import { resetViewCache, PHASE_LABEL } from "./format.js";
-import { topbar } from "./topbar.js";
+import { topbar, actionBar } from "./topbar.js";
 import { landing, newGameScreen } from "./newgame.js";
 import { dashboard } from "./dashboard.js";
 import { simReport } from "./simreport.js";
@@ -33,14 +33,27 @@ const SCREENS = [
 
 const root = /** @type {HTMLElement} */ (document.getElementById("app"));
 
+const html = document.documentElement;
+/** Keeps --abar (the bottom action bar's height) current, for the toast and page padding. */
+const barSize = typeof ResizeObserver === "function" ? new ResizeObserver((es) => { for (const e of es) html.style.setProperty("--abar", `${Math.ceil(e.borderBoxSize?.[0]?.blockSize ?? /** @type {HTMLElement} */ (e.target).offsetHeight)}px`); }) : null;
+
 function render() {
 	resetViewCache();
 	const scrollY = window.scrollY;
 	const prevView = root.dataset.view;
+	// Sideways scrollers (tab strip, club picker, segmented controls) keep their position across renders.
+	/** @type {Record<string, number>} */
+	const hscroll = {};
+	root.querySelectorAll("[data-hscroll]").forEach((el) => { if (el.scrollLeft) hscroll[/** @type {HTMLElement} */ (el).dataset.hscroll || ""] = el.scrollLeft; });
+	html.classList.toggle("touch", layout.touch);
+	html.classList.toggle("compact", layout.compact);
+	html.classList.toggle("phone", layout.phone);
+	barSize?.disconnect();
 	root.replaceChildren();
 	const state = app.state;
 	if (!state || app.view === "landing" || app.view === "newgame") {
 		root.dataset.view = app.view;
+		html.style.setProperty("--abar", "0px");
 		root.append(app.view === "newgame" ? newGameScreen() : landing());
 		if (app.panel?.kind === "settings") root.append(settingsPanel());
 		return;
@@ -53,12 +66,28 @@ function render() {
 	const main = h("main", { class: "screen", id: "screen-" + (screen ? screen.id : "sim") });
 	main.append(screen ? screen.render(state) : simReport(state));
 	root.append(main);
+	if (layout.compact) {
+		const bar = actionBar(state);
+		root.append(bar);
+		html.style.setProperty("--abar", `${bar.offsetHeight}px`);
+		barSize?.observe(bar);
+	} else html.style.setProperty("--abar", "0px");
 	if (app.panel?.kind === "player" && app.panel.id && state.players[app.panel.id]) root.append(playerPanel(state, app.panel.id));
 	if (app.panel?.kind === "settings") root.append(settingsPanel());
 	if (app.menu && state.players[app.menu.id]) root.append(playerMenu(state, app.menu));
 	// Keep the scroll position across re-renders of the same screen.
 	if (prevView === root.dataset.view) window.scrollTo(0, scrollY);
 	else window.scrollTo(0, 0);
+	// Restore the sideways scrollers and keep their selected item in view.
+	/** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll("[data-hscroll]")).forEach((el) => {
+		if (el.scrollWidth <= el.clientWidth) return;
+		el.scrollLeft = hscroll[el.dataset.hscroll || ""] || 0;
+		const on = /** @type {HTMLElement|null} */ (el.querySelector(":scope > .on"));
+		if (!on) return;
+		const box = el.getBoundingClientRect(), it = on.getBoundingClientRect();
+		const l = it.left - box.left + el.scrollLeft, r = l + it.width;
+		if (l < el.scrollLeft || r > el.scrollLeft + el.clientWidth) el.scrollLeft = l - 32;
+	});
 }
 
 /** @param {GameState} state @param {string} current */
@@ -66,7 +95,7 @@ function nav(state, current) {
 	const t = getTeam(state, state.userTeamId);
 	return h(
 		"nav",
-		{ class: "tabs", "aria-label": "Screens" },
+		{ class: "tabs", "aria-label": "Screens", "data-hscroll": "tabs" },
 		SCREENS.map((s) =>
 			h(
 				"button",
@@ -101,6 +130,9 @@ document.addEventListener("click", (e) => {
 	if (t.closest && (t.closest(".pmenu") || t.closest(".dots"))) return;
 	ui(() => (app.menu = null));
 });
+
+// Crossing a layout breakpoint (rotation, window resize, attaching a mouse) re-renders.
+for (const q of Object.values(MQ)) q?.addEventListener("change", () => ui(() => (app.menu = null)));
 
 app.renderFn = render;
 render();

@@ -38,7 +38,7 @@ function teams(state, sc) {
 	return h(
 		"div",
 		null,
-		h("div", { class: "teampick" }, state.teams.map((x) => h("button", { type: "button", class: "tm-btn" + (x.id === id ? " on" : "") + (x.id === state.userTeamId ? " mine" : ""), title: `${x.city} ${x.name}`, onclick: () => ui(() => (sc.team = x.id)) }, x.id))),
+		h("div", { class: "teampick", "data-hscroll": "league-teams" }, state.teams.map((x) => h("button", { type: "button", class: "tm-btn" + (x.id === id ? " on" : "") + (x.id === state.userTeamId ? " mine" : ""), title: `${x.city} ${x.name}`, onclick: () => ui(() => (sc.team = x.id)) }, x.id))),
 		h("div", { class: "screen-head" },
 			h("h2", { class: "team-title" }, `${t.city} ${t.name}`),
 			h("div", { class: "counts" },
@@ -49,8 +49,8 @@ function teams(state, sc) {
 				id !== state.userTeamId ? h("span", null, `Front office mood: ${contentionStatus(state, id)}`) : null,
 			),
 		),
-		section(`Hitters (${H.length})`, null, table("lg-team-h", [...bioCols(state, { level: true }), ...gradeCols(state), ...ratingCols(state, "H"), ...batCols(state, yr), ...contractCols()], H, { defaultSort: { key: "lvl", dir: 1 } })),
-		section(`Pitchers (${P.length})`, null, table("lg-team-p", [...bioCols(state, { level: true }), ...gradeCols(state), ...ratingCols(state, "P"), ...pitCols(state, yr), ...contractCols()], P, { defaultSort: { key: "lvl", dir: 1 } })),
+		section(`Hitters (${H.length})`, null, table("lg-team-h", [...bioCols(state, { level: true }), ...gradeCols(state), ...ratingCols(state, "H"), ...batCols(state, yr), ...contractCols()], H, { defaultSort: { key: "lvl", dir: 1 }, key: true })),
+		section(`Pitchers (${P.length})`, null, table("lg-team-p", [...bioCols(state, { level: true }), ...gradeCols(state), ...ratingCols(state, "P"), ...pitCols(state, yr), ...contractCols()], P, { defaultSort: { key: "lvl", dir: 1 }, key: true })),
 	);
 }
 

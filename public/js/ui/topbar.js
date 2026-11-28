@@ -8,7 +8,7 @@ import { onTheClock, aiPick } from "../draft.js";
 import { tradeDeadlineDay, isTradeWindowOpen } from "../trade.js";
 import { CONFIG } from "../config.js";
 import { h } from "./dom.js";
-import { app, act, ui, scratch } from "./store.js";
+import { app, act, ui, scratch, layout } from "./store.js";
 import { money, PHASE_LABEL } from "./format.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
@@ -44,13 +44,22 @@ export function topbar(state) {
 			h("div", { class: "tile-value", id: "tb-payroll" }, money(pay), h("span", { class: "of" }, " / " + money(team.budget))),
 			h("div", { class: "meter" }, h("span", { style: `width:${pct.toFixed(1)}%` })),
 		),
-		h("div", { class: "board-advance" }, advance(state)),
+		layout.compact ? null : h("div", { class: "board-advance" }, advance(state)),
 		h(
 			"button",
 			{ type: "button", class: "board-gear", title: "Save, export, import, new game", "aria-label": "Settings", onclick: () => ui(() => (app.panel = app.panel?.kind === "settings" ? null : { kind: "settings" })) },
 			"Settings",
 		),
 	);
+}
+
+/**
+ * Compact layouts (touch, narrow windows): the phase's advance controls live in a
+ * bar fixed to the bottom of the screen, within thumb reach.
+ * @param {GameState} state
+ */
+export function actionBar(state) {
+	return h("div", { class: "actionbar", id: "actionbar", role: "region", "aria-label": "Advance" }, advance(state));
 }
 
 /** @param {string} label @param {string} value @param {string|null} [cls] @param {string} [id] @param {string} [sub] */
@@ -109,7 +118,7 @@ function advance(state) {
 				}),
 			);
 			buttons.push(s("end", "To end", "adv-end"));
-			note = isTradeWindowOpen(state) ? (state.day === dl ? "Deadline day: last chance to trade" : `Trade deadline: day ${dl}`) : "Trade window closed";
+			note = isTradeWindowOpen(state) ? (state.day === dl ? "Deadline day: last chance to trade" : `Trade deadline: day ${dl}${layout.compact ? " (trades stay open through it)" : ""}`) : "Trade window closed";
 			break;
 		}
 		case "playoffs":
@@ -124,6 +133,7 @@ function advance(state) {
 				buttons.push(btn("Auto-pick for me", () => act((s) => { aiPick(s); G.draftContinue(s); }), { id: "adv-autopick" }));
 				note = `You're on the clock: round ${c.round}, pick ${c.pick}`;
 			} else note = c ? `${getTeam(state, c.teamId).city} on the clock` : "Draft complete";
+			if (layout.compact && c && left) note += `. Sim rest auto-picks your ${left} remaining pick${left > 1 ? "s" : ""}, then runs the offseason`;
 			buttons.push(
 				btn(c ? "Sim rest of draft" : "Start offseason", () => act((s) => { const r = G.finishDraftPhase(s); app.view = "offseason"; scratch("offseason").tab = "dev"; return r; }), {
 					primary: !mine,
@@ -143,6 +153,7 @@ function advance(state) {
 			buttons.push(btn("Start next season", () => act((s) => G.nextPreseason(s), `Spring training is open.`), { primary: !open, id: "adv-nextseason", title: open ? "Closes free agency now; unsigned players stay available at small asks" : undefined }));
 			const fa = state.freeAgency;
 			note = open && fa ? `${fa.offers.filter((/** @type {any} */ o) => o.teamId === state.userTeamId).length} offer(s) out` : "Free agency closed";
+			if (layout.compact && open) note += ". Starting the season closes free agency";
 			break;
 		}
 	}

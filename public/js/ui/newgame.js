@@ -5,7 +5,7 @@ import { generateLeague } from "../league.js";
 import { overall } from "../players.js";
 import { payroll } from "../contracts.js";
 import { h, table } from "./dom.js";
-import { app, ui, scratch, flash } from "./store.js";
+import { app, ui, scratch, flash, layout } from "./store.js";
 import { money, PHASE_LABEL } from "./format.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
@@ -91,6 +91,14 @@ export function newGameScreen() {
 	});
 	if (!sc.club) sc.club = rows.slice().sort((a, b) => a.ovr - b.ovr)[7].t.id;
 	const pick = rows.find((r) => r.t.id === sc.club);
+	const startBtn = pick
+		? h("button", { type: "button", class: "primary big adv", id: "start-game", onclick: () => {
+				const st = G.newGame(sc.seed, sc.club);
+				G.save(st);
+				forgetSaved();
+				ui(() => { app.state = st; app.view = "dash"; app.flash = { kind: "ok", text: `Welcome to ${pick.t.city}. Set the roster, then start the season.` }; app.scratch = {}; app.sorts = {}; app.tradeBlock = []; });
+			} }, `Take over the ${pick.t.name}`)
+		: null;
 	return h(
 		"div",
 		{ class: "newgame" },
@@ -102,7 +110,7 @@ export function newGameScreen() {
 			table(
 				"newgame",
 				[
-					{ key: "pick", label: "", nosort: true, cell: (r) => h("input", { type: "radio", name: "club", value: r.t.id, checked: r.t.id === sc.club, "aria-label": `${r.t.city} ${r.t.name}`, onchange: () => ui(() => (sc.club = r.t.id)) }) },
+					{ key: "pick", label: "", nosort: true, cell: (r) => h("label", { class: "chk" }, h("input", { type: "radio", name: "club", value: r.t.id, checked: r.t.id === sc.club, "aria-label": `${r.t.city} ${r.t.name}`, onchange: () => ui(() => (sc.club = r.t.id)) })) },
 					{ key: "id", label: "Code", cell: (r) => h("span", { class: "tm" }, r.t.id) },
 					{ key: "city", label: "City", cell: (r) => r.t.city },
 					{ key: "name", label: "Club", cell: (r) => h("b", null, r.t.name) },
@@ -113,7 +121,7 @@ export function newGameScreen() {
 					{ key: "top", label: "Best player", sort: (r) => (r.top ? overall(r.top) : 0), cell: (r) => (r.top ? `${r.top.first} ${r.top.last} (${overall(r.top)})` : "—") },
 				],
 				rows,
-				{ defaultSort: { key: "ovr", dir: -1 }, rowClass: (r) => (r.t.id === sc.club ? "picked" : undefined), onRow: (r) => ui(() => (sc.club = r.t.id)) },
+				{ defaultSort: { key: "ovr", dir: -1 }, rowClass: (r) => (r.t.id === sc.club ? "picked" : undefined), onRow: (r) => ui(() => (sc.club = r.t.id)), key: true },
 			),
 			h("aside", { class: "ng-side" },
 				h("label", { class: "field" }, h("span", null, "League seed"),
@@ -131,14 +139,11 @@ export function newGameScreen() {
 						h("dt", null, "Payroll"), h("dd", null, money(pick.pay)),
 						h("dt", null, "Roster OVR"), h("dd", null, pick.ovr.toFixed(1)),
 					),
-					h("button", { type: "button", class: "primary big", id: "start-game", onclick: () => {
-						const st = G.newGame(sc.seed, sc.club);
-						G.save(st);
-						forgetSaved();
-						ui(() => { app.state = st; app.view = "dash"; app.flash = { kind: "ok", text: `Welcome to ${pick.t.city}. Set the roster, then start the season.` }; app.scratch = {}; app.sorts = {}; app.tradeBlock = []; });
-					} }, `Take over the ${pick.t.name}`),
+					layout.compact ? null : startBtn,
 				) : null,
 			),
 		),
+		// Touch / narrow: the start button sits in the bottom bar, reachable after picking a row anywhere in the list.
+		layout.compact && startBtn ? h("div", { class: "actionbar" }, h("div", { class: "advance" }, h("div", { class: "adv-note" }, `${pick.t.city} ${pick.t.name} · ${pick.t.market} market · budget ${money(pick.t.budget)}`), h("div", { class: "adv-row" }, startBtn))) : null,
 	);
 }

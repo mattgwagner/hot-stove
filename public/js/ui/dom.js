@@ -1,6 +1,6 @@
 // @ts-check
 // Tiny DOM builder and a sortable table renderer.
-import { app, rerender } from "./store.js";
+import { app, rerender, layout } from "./store.js";
 
 /** @typedef {string|number|Node|null|undefined|boolean|any[]} Child */
 
@@ -68,6 +68,8 @@ export function frag(...children) {
  * @property {string} [caption]
  * @property {number} [limit]       render at most this many rows (after sorting)
  * @property {(r:T) => void} [onRow] row click (ignored when the click lands on a control)
+ * @property {(r:T) => Child} [card] on phones, render each row as this card instead of a table row
+ * @property {boolean} [key]        add a tap-to-open column key (header tooltips) for touch screens
  */
 
 /**
@@ -80,18 +82,10 @@ export function frag(...children) {
  */
 export function table(id, cols, rows, opts = {}) {
 	const s = app.sorts[id] || opts.defaultSort;
-	let list = rows;
-	if (s) {
-		const col = cols.find((c) => c.key === s.key);
-		if (col) {
-			const get = col.sort || ((/** @type {T} */ r) => textOf(col.cell(r)));
-			const keyed = rows.map((r, i) => ({ r, v: get(r), i }));
-			keyed.sort((a, b) => cmp(a.v, b.v) * s.dir || a.i - b.i);
-			list = keyed.map((k) => k.r);
-		}
-	}
+	let list = sorted(cols, rows, s);
 	const total = list.length;
 	if (opts.limit && list.length > opts.limit) list = list.slice(0, opts.limit);
+	if (opts.card && layout.phone) return cardList(id, cols, list, total, s, opts);
 	const head = h(
 		"tr",
 		null,
@@ -135,10 +129,71 @@ export function table(id, cols, rows, opts = {}) {
 				)
 			: h("tr", { class: "empty" }, h("td", { colspan: cols.length }, opts.empty || "Nothing here.")),
 	);
-	return h(
+	const wrap = h(
 		"div",
 		{ class: "tablewrap", "data-table": id },
 		h("table", { class: "grid" }, opts.caption ? h("caption", null, opts.caption) : null, h("thead", null, head), body),
+		opts.limit && total > opts.limit ? h("div", { class: "more" }, `Showing ${opts.limit} of ${total}.`) : null,
+	);
+	const key = opts.key ? colKey(cols) : null;
+	return key ? h("div", { class: "tablebox" }, wrap, key) : wrap;
+}
+
+/** Sorted copy of rows (stable). @template T @param {Col<T>[]} cols @param {T[]} rows @param {{key:string, dir:1|-1}|undefined} s */
+function sorted(cols, rows, s) {
+	if (!s) return rows;
+	const col = cols.find((c) => c.key === s.key);
+	if (!col) return rows;
+	const get = col.sort || ((/** @type {T} */ r) => textOf(col.cell(r)));
+	const keyed = rows.map((r, i) => ({ r, v: get(r), i }));
+	keyed.sort((a, b) => cmp(a.v, b.v) * s.dir || a.i - b.i);
+	return keyed.map((k) => k.r);
+}
+
+/** What the abbreviated headers mean, for screens without hover tooltips. @template T @param {Col<T>[]} cols */
+function colKey(cols) {
+	const titled = cols.filter((c) => c.title && c.label);
+	if (!titled.length) return null;
+	return h("details", { class: "colkey" }, h("summary", null, "Column key"), h("dl", null, titled.map((c) => [h("dt", null, c.label), h("dd", null, c.title)])));
+}
+
+/**
+ * The phone form of a table: a sort picker and one card per row. Shares the
+ * table's sort state (app.sorts[id]) and row click.
+ * @template T
+ * @param {string} id @param {Col<T>[]} cols @param {T[]} list @param {number} total
+ * @param {{key:string, dir:1|-1}|undefined} s @param {TableOpts<T>} opts
+ */
+function cardList(id, cols, list, total, s, opts) {
+	const sortable = cols.filter((c) => !c.nosort && c.label);
+	const cur = s && sortable.find((c) => c.key === s.key);
+	const bar = sortable.length > 1
+		? h("div", { class: "sortbar" },
+				h("label", null, "Sort by ",
+					h("select", { "data-sort": id, onchange: (/** @type {Event} */ e) => {
+						const key = /** @type {HTMLSelectElement} */ (e.target).value;
+						const c = sortable.find((x) => x.key === key);
+						app.sorts[id] = { key, dir: c && (c.asc || !c.num) ? 1 : -1 };
+						rerender();
+					} }, sortable.map((c) => h("option", { value: c.key, selected: cur === c }, c.title && c.label.length <= 4 ? `${c.label} (${c.title.split(/[.,(]/)[0].trim()})` : c.label))),
+				),
+				s ? h("button", { type: "button", class: "sortdir", "aria-label": s.dir === 1 ? "Ascending; tap to reverse" : "Descending; tap to reverse", onclick: () => { app.sorts[id] = { key: s.key, dir: /** @type {1|-1} */ (-s.dir) }; rerender(); } }, s.dir === 1 ? "▲ Low first" : "▼ High first") : null,
+			)
+		: null;
+	return h(
+		"div",
+		{ class: "cards", "data-table": id },
+		bar,
+		list.length
+			? h("ol", { class: "cardlist" },
+					list.map((r) =>
+						h("li", {
+							class: ["card", opts.rowClass ? opts.rowClass(r) : "", opts.onRow ? "clickable" : ""].filter(Boolean).join(" "),
+							onclick: opts.onRow ? (/** @type {MouseEvent} */ e) => { if (!/** @type {HTMLElement} */ (e.target).closest("button, input, select, a, label")) opts.onRow(r); } : null,
+						}, opts.card(r)),
+					),
+				)
+			: h("p", { class: "empty-cards" }, opts.empty || "Nothing here."),
 		opts.limit && total > opts.limit ? h("div", { class: "more" }, `Showing ${opts.limit} of ${total}.`) : null,
 	);
 }
@@ -169,7 +224,7 @@ export function section(title, aside, ...body) {
 export function seg(options, value, onpick, cls) {
 	return h(
 		"div",
-		{ class: "seg " + (cls || ""), role: "group" },
+		{ class: "seg " + (cls || ""), role: "group", "data-hscroll": cls || options.map((o) => o.value).join("|") },
 		options.map((o) => h("button", { type: "button", class: o.value === value ? "on" : null, "aria-pressed": o.value === value ? "true" : "false", title: o.title, onclick: () => onpick(o.value) }, o.label)),
 	);
 }

@@ -152,15 +152,15 @@ label.check { display: inline-flex; align-items: center; gap: 2px; }
 .board-advance { margin-left: auto; display: flex; align-items: center; min-width: 0; order: 1; }
 .advance { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .adv-row { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.board button.adv {
+:is(.board, .actionbar) button.adv {
 	background: var(--chalk); color: var(--board-deep); border: 1px solid var(--chalk);
 	font-weight: 600; padding: 4px 11px;
 }
-.board button.adv.primary { background: var(--bulb); border-color: var(--bulb); color: #1d1a10; }
-.board button.adv:hover:not(:disabled) { filter: brightness(1.06); border-color: #fff; }
+.adv-row button.adv.primary { background: var(--bulb); border-color: var(--bulb); color: #1d1a10; }
+.adv-row button.adv:hover:not(:disabled) { filter: brightness(1.06); border-color: #fff; }
 .adv-note { font-size: 11.5px; opacity: 0.8; text-align: right; }
 .adv-block { display: flex; gap: 8px; align-items: center; font-size: 12px; color: #ffb3a6; max-width: 560px; text-align: right; }
-.board button.fix { background: transparent; color: var(--chalk); border: 1px solid #ffb3a6; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
+:is(.board, .actionbar) button.fix { background: transparent; color: var(--chalk); border: 1px solid #ffb3a6; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
 .board-gear { order: 2; align-self: center; background: transparent; color: var(--chalk); border: 1px solid var(--board-line); }
 .board-gear:hover:not(:disabled) { border-color: var(--chalk); }
 
@@ -217,7 +217,7 @@ table.grid { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .grid td { padding: 2px 7px; border-bottom: 1px solid var(--rule); white-space: nowrap; height: 23px; }
 .grid th.num, .grid td.num { text-align: right; }
 .grid .rule { border-right: 3px double var(--margin); }
-.grid tbody tr:hover td { background: rgb(127 160 140 / 0.09); }
+@media (hover: hover) { .grid tbody tr:hover td { background: rgb(127 160 140 / 0.09); } }
 .grid tr.mine td { background: var(--mark); }
 .grid tr.mine:hover td { background: var(--mark); }
 .grid tr.picked td { background: var(--pick); }
@@ -403,10 +403,243 @@ button.big small { font-size: 12px; font-weight: 400; opacity: 0.85; }
 	.adv-note, .adv-block { text-align: left; }
 }
 @media (max-width: 900px) {
-	.dash, .sim-cols, .ng-grid, .card-top { grid-template-columns: 1fr; }
+	.dash, .sim-cols, .ng-grid, .card-top { grid-template-columns: minmax(0, 1fr); }
 	.dash-col:nth-child(3) { grid-column: auto; }
 	.tabs-meta { display: none; }
 }
+/* ================================================================ touch + small screens
+   Desktop (fine pointer, 1101px and up) never reaches anything below. Layout modes are
+   classes on <html> set by main.js from the same media queries:
+   .touch (pointer: coarse) · .compact (touch or <=1100px) · .phone (<=700px). */
+
+/* ---------------------------------------------------------------- column key (hover-free tooltips) */
+.colkey { margin: 4px 0 0; font-size: 12.5px; }
+.colkey summary { cursor: pointer; color: var(--blue); width: max-content; }
+.colkey dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0 6px; padding: 6px 10px; background: var(--sheet); border: 1px solid var(--rule); }
+.colkey dt { font-family: var(--mono); font-weight: 650; }
+.colkey dd { margin: 0; color: var(--pencil); }
+@media (hover: hover) and (pointer: fine) { .colkey { display: none; } }
+.pmenu button .why { display: block; font-size: 11.5px; color: var(--pencil); }
+
+/* ---------------------------------------------------------------- touch targets: 44px on a finger */
+@media (pointer: coarse) {
+	body { font-size: 14px; }
+	button { min-height: 44px; min-width: 44px; padding: 6px 14px; }
+	button.small { min-height: 44px; padding: 6px 12px; font-size: 13px; }
+	button.link { min-height: 44px; display: inline-flex; align-items: center; padding: 0 2px; }
+	button.x { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+	button.plink { min-height: 44px; min-width: 0; display: inline-flex; align-items: center; padding: 0; }
+	/* Names inside sentences stay inline text links (WCAG target-size exception). */
+	:is(p, .news li, .counter li, .problems li, .callout li) button.plink { display: inline; min-height: 0; }
+	button.dots { width: 44px; height: 44px; font-size: 20px; padding: 0 0 4px; }
+	.grid td.menucell { padding: 0; }
+	.grid td { height: 34px; }
+	.grid th { padding: 6px 8px; }
+	.grid th.sortable { height: 44px; min-width: 44px; }
+	label.chk { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+	label.chk input { width: 20px; height: 20px; margin: 0; }
+	.grid td.chk, .grid td:has(> label.chk) { padding: 0; }
+	label.check { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+	label.check input { width: 20px; height: 20px; }
+	/* 16px keeps iOS Safari from zooming the page when a field takes focus. */
+	input[type="number"], input[type="text"], select, textarea { font-size: 16px; }
+	input[type="number"], input[type="text"], select { min-height: 44px; padding: 4px 8px; }
+	input[type="number"] { width: 110px; }
+	summary { min-height: 44px; display: flex; align-items: center; }
+	.tab { min-height: 44px; padding: 8px 14px 6px; }
+	.seg button { min-height: 44px; padding: 6px 14px; }
+	.tm-btn { min-height: 44px; min-width: 48px; }
+	.pmenu > button[role="menuitem"] { min-height: 48px; padding: 8px 12px; font-size: 15px; }
+	.swaplist { max-height: none; }
+	.plist li { min-height: 44px; align-items: center; }
+	.board button.adv, .actionbar button.adv, .board-gear { min-height: 44px; }
+	:is(.board, .actionbar) button.fix { min-height: 44px; padding: 4px 12px; }
+	.flash .x { min-width: 44px; min-height: 44px; }
+	.gamestrip { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+	.trade-actions button, .offerbox button { min-height: 44px; }
+}
+
+/* ---------------------------------------------------------------- compact: top strip + bottom action bar */
+.compact {
+	scroll-padding-top: 56px;
+	scroll-padding-bottom: calc(var(--abar, 0px) + 12px);
+}
+.compact .board {
+	position: static; flex-wrap: nowrap; align-items: stretch; gap: 6px;
+	padding: max(6px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+	border-bottom-width: 2px;
+}
+.compact .board-id { padding-right: 4px; gap: 7px; }
+.compact .board-code { font-size: 16px; padding: 0 5px; }
+.compact .board-name { font-size: 15px; }
+.compact .tile { min-width: 0; padding: 2px 8px; }
+.compact .tile.wide { min-width: 0; flex: 1 1 auto; }
+.compact .tile.pay { min-width: 0; }
+.compact .tile-value { font-size: 14px; }
+.compact .tile.wide .tile-value { font-size: 13px; white-space: normal; }
+.compact .board-gear { margin-left: 0; order: 0; flex: none; }
+
+.compact .tabs {
+	position: sticky; top: 0; z-index: 30;
+	flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+	padding: 4px max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+	background: var(--paper);
+	scroll-padding-inline: 32px;
+}
+.compact .tabs::-webkit-scrollbar { display: none; }
+.compact .tab { flex: none; }
+.compact .tabs-meta { display: none; }
+.compact .screen { padding: 12px max(12px, env(safe-area-inset-right, 0px)) calc(var(--abar, 0px) + 32px) max(12px, env(safe-area-inset-left, 0px)); }
+.compact .flash { bottom: calc(var(--abar, 0px) + 12px); }
+
+/* The scoreboard's other half: the phase's advance buttons, pinned within thumb reach. */
+.actionbar {
+	position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+	background: var(--board); color: var(--chalk);
+	border-top: 3px solid var(--board-deep);
+	box-shadow: 0 -6px 18px rgb(16 30 24 / 0.18);
+	padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+}
+.actionbar .advance { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
+.actionbar .adv-row { order: 2; margin-left: auto; flex-wrap: nowrap; gap: 6px; }
+.actionbar .adv-note, .actionbar .adv-block { order: 1; flex: 1 1 260px; min-width: 0; text-align: left; max-width: none; }
+.actionbar .adv-note { font-size: 12.5px; }
+.actionbar .adv-block { font-size: 13px; }
+.actionbar button.adv { padding: 6px 14px; }
+
+/* Sideways scrollers: club pickers and segmented controls stay on one row. */
+.compact .teampick { flex: 1 1 100%; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.compact .teampick::-webkit-scrollbar, .compact .seg::-webkit-scrollbar { display: none; }
+.compact .tm-btn { flex: none; }
+.compact .seg { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+.compact .seg button { flex: none; }
+.compact .tablewrap { overscroll-behavior-x: contain; }
+/* Wide tables scroll sideways: the name and the ⋯ menu stay pinned so every row keeps its handle. */
+.compact .grid :is(td, th).namecol { position: sticky; left: 0; z-index: 1; background: var(--sheet); box-shadow: inset -1px 0 var(--rule); }
+.compact .grid :is(td, th).menucell { position: sticky; right: 0; z-index: 1; background: var(--sheet); box-shadow: inset 1px 0 var(--rule); }
+.compact .grid tr.picked :is(td.namecol, td.menucell) { background: var(--pick); }
+.compact .grid tr.mine :is(td.namecol, td.menucell) { background: var(--mark); }
+
+/* Panels fill the screen edge to edge on small screens and clear the notch and home bar. */
+.compact .panel-head { padding-top: max(12px, env(safe-area-inset-top, 0px)); }
+.compact .panel-body { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+
+/* ---------------------------------------------------------------- ⋯ menu as a bottom sheet */
+.scrim { position: fixed; inset: 0; z-index: 55; background: rgb(10 20 15 / 0.45); }
+.pmenu.sheet {
+	position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; width: auto;
+	max-height: 80dvh; overflow-y: auto; overscroll-behavior: contain;
+	padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+	border: 0; border-top: 4px double var(--margin);
+	box-shadow: 0 -10px 30px rgb(0 0 0 / 0.3);
+	gap: 2px;
+}
+@media (min-width: 701px) { .pmenu.sheet { left: 50%; right: auto; width: min(560px, 100vw); transform: translateX(-50%); } }
+.sheet-head {
+	position: sticky; top: 0; z-index: 1; background: var(--sheet);
+	display: flex; align-items: center; gap: 8px;
+	padding: 6px 0 6px 4px; margin-bottom: 4px; border-bottom: 3px double var(--rule-strong);
+}
+.sheet-title { flex: 1; min-width: 0; font-family: var(--serif); font-size: 17px; font-weight: 600; }
+.sheet-title .dim { font-family: var(--sans); font-size: 13px; font-weight: 400; }
+.pmenu.sheet > button[role="menuitem"] { border-bottom: 1px solid var(--rule); border-radius: 0; }
+.pmenu.sheet > p { padding: 4px; font-size: 15px; }
+.pmenu.sheet .row { padding: 8px 4px; }
+.pmenu.sheet .row button { flex: 1 1 auto; }
+.pmenu.sheet > button:not([role]) { margin: 8px 4px 0; }
+.pmenu.sheet .formgrid { padding: 0 4px; }
+
+/* ---------------------------------------------------------------- phone */
+.phone .board { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px; }
+.phone .board-id { grid-column: 1; }
+.phone .board-gear { grid-column: 2; grid-row: 1; justify-self: end; }
+.phone .tile-sub { display: inline; margin-left: 6px; }
+.phone .tile.pay .tile-value { font-size: 13px; }
+.phone .screen-head h1 { font-size: 21px; }
+.phone .block-head { row-gap: 0; }
+.phone .block-aside { margin-left: 0; }
+.phone .actionbar .adv-row { flex: 1 1 100%; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
+.phone .actionbar button.adv { flex: 1 0 auto; padding: 6px 10px; }
+.phone .actionbar .adv-note { flex-basis: 100%; }
+.phone .actionbar .adv-block { flex-basis: 100%; justify-content: space-between; }
+.phone .counts { font-size: 12.5px; }
+.phone .scouting { gap: 6px 10px; }
+.phone .offerbox { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.phone .offerbox > .offer-title, .phone .offerbox > .offer-msg { grid-column: 1 / -1; }
+.phone .offerbox label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--pencil); }
+.phone .offerbox input { width: 100%; }
+.phone .offerbox button { width: 100%; }
+.phone .front { padding-top: 32px; }
+.compact .newgame { padding-bottom: 140px; }
+.newgame .actionbar .adv-row { flex: 0 1 auto; }
+.newgame .actionbar button.big { align-items: center; font-size: 15px; padding: 8px 18px; }
+.phone .newgame .actionbar .adv-row { flex: 1 1 100%; }
+.phone .newgame .actionbar button.big { width: 100%; }
+.phone .front-title { padding: 18px 20px 16px; }
+.phone .ng-head { flex-wrap: wrap; }
+.phone .kv.cols2 { grid-template-columns: max-content 1fr; }
+.phone .impact-who { width: auto; min-width: 60px; }
+
+/* Player cards: one ledger line per player, identity left of the red margin rule, grades right of it. */
+.sortbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; font-size: 13px; color: var(--pencil); }
+.sortbar label { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.sortbar select { flex: 1; min-width: 0; color: var(--ink); }
+.sortdir { white-space: nowrap; }
+.cardlist { list-style: none; margin: 0; padding: 0; background: var(--sheet); border: 1px solid var(--rule-strong); }
+.card {
+	display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+	grid-template-areas: "name grades act" "meta grades act" "stats money act";
+	column-gap: 10px; align-items: center;
+	padding: 2px 4px 6px 10px; border-bottom: 1px solid var(--rule);
+}
+.card:last-child { border-bottom: 0; }
+.card.clickable { cursor: pointer; }
+.card-name { grid-area: name; min-width: 0; }
+.card-name .plink { font-size: 15px; font-weight: 600; white-space: normal; }
+.card-grades { grid-area: grades; align-self: stretch; display: flex; align-items: center; gap: 12px; padding: 4px 0 0 10px; border-left: 3px double var(--margin); }
+.cg { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.cg-l { font-size: 10.5px; color: var(--pencil); }
+.cg .rt { font-size: 16px; font-weight: 650; }
+.cg .rt.fog { font-size: 13px; }
+.card-meta { grid-area: meta; font-size: 12.5px; color: var(--pencil); }
+.card-meta .tag { color: var(--ink); }
+.card-stats { grid-area: stats; font-size: 12.5px; padding-top: 2px; }
+.card-stats .stat { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card-money { grid-area: money; align-self: stretch; display: flex; align-items: flex-end; justify-content: flex-end; padding: 2px 0 0 10px; border-left: 3px double var(--margin); font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.card-act { grid-area: act; display: flex; align-items: center; justify-content: center; }
+.card-act .row { flex-direction: column; align-items: stretch; gap: 4px; }
+.card.picked { background: var(--pick); }
+.card.mine { background: var(--mark); }
+.card.blocked .card-name::after { content: "block"; font-size: 10px; color: var(--red); border: 1px solid var(--red); border-radius: 2px; padding: 0 3px; margin-left: 6px; vertical-align: 2px; }
+.empty-cards { padding: 10px; color: var(--pencil); font-style: italic; background: var(--sheet); border: 1px solid var(--rule-strong); }
+
+/* Trades on a phone: two steps, with the deal pinned above the action bar. */
+.steps { display: flex; width: 100%; margin-bottom: 10px; }
+.compact .steps button, .steps button { flex: 1 1 0; font-weight: 600; }
+.trade-summary.dock {
+	position: sticky; bottom: var(--abar, 0px); z-index: 20;
+	margin: 12px calc(-1 * max(12px, env(safe-area-inset-left, 0px))) 0; padding: 6px max(12px, env(safe-area-inset-left, 0px));
+	border-width: 3px 0 0; border-top-style: double; box-shadow: 0 -6px 16px rgb(16 30 24 / 0.14);
+	gap: 6px;
+}
+.dock .trade-actions { flex: 1 1 100%; flex-wrap: nowrap; }
+.dock .trade-actions button { flex: 1 1 auto; padding-inline: 8px; }
+.dock .impact { font-size: 12px; }
+.dock .deal-line { font-size: 13.5px; }
+.trade-summary.dock .trade-actions button { min-height: 44px; padding-block: 4px; }
+
+/* Front office as a feed. */
+.dash.feed { display: block; }
+.feed-top { margin-bottom: 14px; }
+.feed-rec {
+	display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap;
+	background: var(--sheet); border: 1px solid var(--rule-strong); border-left: 6px solid var(--board);
+	padding: 6px 12px; margin-bottom: 10px;
+}
+.feed-rec .big-rec { font-size: 34px; }
+.feed-rec-facts { display: flex; flex-direction: column; font-size: 13px; }
+.feed-sim { font-size: 14px; }
+
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; animation: none !important; }
 }
