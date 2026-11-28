@@ -1,0 +1,15 @@
+{
+  "name": "hot-stove",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "typecheck": "npx -y -p typescript@5.9.3 tsc -p jsconfig.json",
+    "test": "node --test test/",
+    "balance": "node scripts/balance.mjs",
+    "exploit": "node scripts/exploit.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "check": "npm run typecheck && npm test && npm run balance && npm run exploit && npm run smoke",
+    "deploy": "npx -y wrangler deploy"
+  }
+}
