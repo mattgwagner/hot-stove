@@ -99,7 +99,9 @@ const dealText = (years, salary) => `${years} yr${years > 1 ? "s" : ""}/${fmtMon
  */
 export function logMove(state, kind, text, teams, players) {
 	state.transactions.push({ year: state.year, phase: state.phase, kind, text, teams, players });
-	addNews(state, text);
+	// AI shuffling between MLB and farm is log-only; it would bury the real news.
+	const routine = (kind === "promote" || kind === "demote") && !teams.includes(state.userTeamId);
+	if (!routine) addNews(state, text);
 }
 
 /** @param {GameState} state @param {string} line */
@@ -576,6 +578,8 @@ export function makeOffer(state, teamId, playerId, years, salary) {
 	if (rosterCounts(state, teamId).org + pend.count >= ORG_MAX) return { ok: false, error: `No room on the 40-man org (counting open offers).` };
 	if (payroll(state, teamId) + pend.salary + salary > team.budget) return { ok: false, error: "Not enough budget room (counting open offers)." };
 	const fa = openFa(state);
+	if (!fa && (state.phase === "offseason" || state.phase === "draft" || state.phase === "playoffs"))
+		return { ok: false, error: "Free agents can't sign until free agency opens." };
 	if (fa) {
 		fa.offers = fa.offers.filter((o) => !(o.teamId === teamId && o.playerId === playerId));
 		fa.offers.push({ teamId, playerId, years, salary });
@@ -586,6 +590,21 @@ export function makeOffer(state, teamId, playerId, years, salary) {
 		return { ok: false, error: `${fullName(p)} wants ${dealText(ask.years, ask.salary)}.` };
 	signPlayer(state, teamId, p, years, salary);
 	return { ok: true, signed: true };
+}
+
+/**
+ * Set a club's scouting level (0-4). Cost counts against payroll; raising it
+ * must fit the budget.
+ * @param {GameState} state @param {string} teamId @param {number} level
+ * @returns {Result}
+ */
+export function setScoutLevel(state, teamId, level) {
+	const team = getTeam(state, teamId);
+	if (!Number.isInteger(level) || level < 0 || level > 4) return { ok: false, error: "Scouting level must be 0-4." };
+	const extra = (level - team.scoutLevel) * CONFIG.scoutCostPerLevel;
+	if (extra > 0 && payroll(state, teamId) + extra > team.budget) return { ok: false, error: "Not enough budget room for more scouts." };
+	team.scoutLevel = level;
+	return { ok: true };
 }
 
 /** Withdraw an open offer. @param {GameState} state @param {string} teamId @param {string} playerId */

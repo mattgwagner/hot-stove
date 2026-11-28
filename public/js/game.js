@@ -73,7 +73,7 @@ export function sim(state, howFar) {
 	if (blockers(state).length) return { ok: false, error: blockers(state).join(" ") };
 	const deadline = tradeDeadlineDay(state);
 	const user = state.teams.find((t) => t.id === state.userTeamId);
-	const before = { day: state.day, wins: user.record.wins, losses: user.record.losses, news: state.news.length, tx: state.transactions.length };
+	const before = { day: state.day, wins: user.record.wins, losses: user.record.losses, newsTop: state.news[0], lastTx: state.transactions.at(-1) };
 	if (howFar === "deadline") simToDay(state, Math.max(state.day, deadline));
 	else if (howFar === "end") simDays(state, 1e6);
 	else {
@@ -100,8 +100,9 @@ export function sim(state, howFar) {
 		wins: user.record.wins - before.wins, losses: user.record.losses - before.losses,
 		streak: games.length ? `${games[games.length - 1].win ? "W" : "L"}${streak}` : "",
 		games,
-		news: state.news.slice(0, Math.max(0, state.news.length - before.news)),
-		transactions: state.transactions.slice(before.tx),
+		// Logs are capped, so find the pre-sim markers rather than diffing lengths.
+		news: before.newsTop === undefined ? state.news.slice() : (state.news.indexOf(before.newsTop) < 0 ? state.news.slice() : state.news.slice(0, state.news.indexOf(before.newsTop))),
+		transactions: state.transactions.slice(state.transactions.lastIndexOf(before.lastTx) + 1),
 		seasonOver: state.phase !== "regular",
 	};
 	trim(state);

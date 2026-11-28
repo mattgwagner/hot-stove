@@ -100,7 +100,7 @@ export function buildSchedule(state) {
 
 /** @param {GameState} state */
 export function tradeDeadlineDay(state) {
-	return Math.floor(seasonDays(state) * CONFIG.tradeDeadlineFraction);
+	return Math.round(seasonDays(state) * CONFIG.tradeDeadlineFraction); // keep in sync with trade.js
 }
 
 /** @param {GameState} state */
