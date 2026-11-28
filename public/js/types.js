@@ -166,6 +166,8 @@
  * @property {SeasonHistory[]} history
  * @property {string[]} news              newest first, short lines
  * @property {number} nextPlayerId
+ * @property {any} [lastSim]     game.js: what happened in the last sim chunk (user record delta, streak, games, news, transactions)
+ * @property {any} [devReport]   game.js: last offseason's development report for the user's org
  * @property {{window:string, counts:Object<string, number>}} [tradeTalks]  owned by trade.js: trade-probe fatigue for the current day (window = "year|phase|day")
  */
 
