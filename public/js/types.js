@@ -28,7 +28,8 @@
  * @property {number} salary     $K per year
  * @property {number} years      years remaining INCLUDING the current season
  * @property {"min"|"arb"|"fa"|"ext"} kind   min = pre-arb, arb = 1-yr arb deal, fa = signed in FA, ext = extension
- * @property {number} signedYear
+ * @property {number} signedYear   the season the deal starts (offseason signings carry next year's number)
+ * @property {number} [prevSalary]  arb deals only: salary of the prior contract (arb raise = salary - prevSalary)
  */
 
 /**
@@ -68,7 +69,7 @@
 
 /**
  * @typedef {object} SeasonStats
- * @property {number} teamId  team they played for (last team if traded mid-season: lines are per team, see `byTeam`)
+ * @property {string} teamId  team they played for (one SeasonStats entry per team per year)
  * @property {BatLine} [bat]
  * @property {PitLine} [pit]
  * @property {number} [war]   computed at season end
@@ -109,6 +110,8 @@
  * @property {string[]} lineup   auto-managed; player ids, batting order 1-9
  * @property {string[]} rotation auto-managed; SP ids
  * @property {number} rotationIndex
+ * @property {Position[]} [lineupPos]  auto-managed; defensive position for each lineup slot (parallel to `lineup`)
+ * @property {Object<string, {day:number, pitches:number, streak:number}>} [pitcherLog]  sim.js bullpen fatigue: last day pitched, pitches that day, consecutive days
  * @property {{playerId:string, salary:number, years:number}[]} deadMoney  released players still being paid
  */
 
@@ -136,7 +139,7 @@
  * @property {{teamId:string, wins:number, losses:number}[]} standings
  * @property {string} champion
  * @property {string} runnerUp
- * @property {{mvp:string, cy:string, roy:string}} awards   player ids
+ * @property {{mvp:string|null, cy:string|null, roy:string|null}} awards   player ids (null when nobody qualifies)
  */
 
 /**
@@ -163,6 +166,7 @@
  * @property {SeasonHistory[]} history
  * @property {string[]} news              newest first, short lines
  * @property {number} nextPlayerId
+ * @property {{window:string, counts:Object<string, number>}} [tradeTalks]  owned by trade.js: trade-probe fatigue for the current day (window = "year|phase|day")
  */
 
 export {};

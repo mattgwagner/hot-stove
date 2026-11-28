@@ -4,6 +4,7 @@
 import { stream, clamp } from "./rng.js";
 import { CONFIG } from "./config.js";
 import { makePlayer } from "./players.js";
+import { projectWar, marketSalary } from "./value.js";
 
 /** @typedef {import("./types.js").GameState} GameState */
 /** @typedef {import("./types.js").Team} Team */
@@ -35,17 +36,12 @@ const MLB_TEMPLATE = [
 	["P", "SP", 6], ["P", "RP", 7],
 ];
 
-/**
- * Salary for a veteran contract at league creation, from overall and age.
- * Placeholder curve; value.js owns market pricing once the game runs.
- */
-function startingSalary(ovr, service) {
-	if (service < CONFIG.preArbYears) return CONFIG.minSalary;
-	const war = Math.max(0, (ovr - 42) / 5);
-	const market = war * CONFIG.dollarsPerWar;
-	const arbShare = service < CONFIG.preArbYears + CONFIG.arbYears ? [0.25, 0.4, 0.6][service - CONFIG.preArbYears] : 0.9;
-	return Math.round(clamp(market * arbShare, CONFIG.minSalary, CONFIG.maxSalary) / 50) * 50;
-}
+/** Small markets run younger (more cheap pre-arb players), big markets older. */
+const MARKET_AGE_SHIFT = { small: -1.6, mid: 0, large: 0.6 };
+/** Starting payroll lands in this band of budget. */
+const PAYROLL_TARGET = [0.87, 0.97];
+const ARB_SHARE = [0.25, 0.4, 0.6];
+const round50 = (x) => Math.round(x / 50) * 50;
 
 /**
  * @param {string} seed
@@ -92,10 +88,10 @@ export function generateLeague(seed, userTeamId) {
 			lineup: [], rotation: [], rotationIndex: 0, deadMoney: [],
 		};
 		state.teams.push(team);
-		const teamTilt = rng.normal(0, 2.5); // some clubs start better than others
+		const teamTilt = rng.normal(0, 1.5); // some clubs start better than others
 		for (const [type, slot, count] of MLB_TEMPLATE) {
 			for (let i = 0; i < /** @type {number} */ (count); i++) {
-				const age = Math.round(clamp(rng.normal(28.5, 3.5), 22, 38));
+				const age = Math.round(clamp(rng.normal(28.5 + MARKET_AGE_SHIFT[c.market], 3.5), 22, 38));
 				const quality = clamp(rng.normal(50 + teamTilt + (i === 0 ? 2 : -3), 6), 30, 78);
 				const readiness = age >= 27 ? 1 : clamp(0.78 + (age - 22) * 0.045, 0.6, 1);
 				const p = makePlayer(rng, {
@@ -123,19 +119,57 @@ export function generateLeague(seed, userTeamId) {
 		add(p, null, null);
 	}
 
-	// Service time and contracts.
+	// Service time.
 	for (const p of Object.values(state.players)) {
 		p.service = clamp(p.age - 23 + rng.int(-2, 1), 0, 15);
 		if (p.level === "FARM") p.service = 0;
-		if (!p.teamId) continue;
-		const ovrNow = (() => {
-			const r = /** @type {any} */ (p.ratings);
-			return p.type === "H" ? (r.contact + r.power + r.eye + r.speed + r.defense) / 5 : (r.stuff + r.control) / 2;
-		})();
-		const salary = startingSalary(ovrNow, p.service);
-		const kind = p.service < CONFIG.preArbYears ? "min" : p.service < CONFIG.preArbYears + CONFIG.arbYears ? "arb" : "fa";
-		const years = kind === "fa" ? rng.int(1, Math.min(6, Math.max(1, 36 - p.age))) : 1;
-		p.contract = { salary, years, kind, signedYear: state.year };
 	}
+	assignStartingContracts(state);
 	return state;
+}
+
+/**
+ * Starting contracts, fit to each club's budget. Pre-arb players earn the minimum;
+ * arb players start from their arb share of market and veterans from roughly
+ * market (value.js marketSalary of projected WAR, +/-15% for deals that aged well
+ * or badly). Then every non-minimum salary is scaled by one factor so the payroll
+ * (incl. scouting) lands at 87-97% of budget: the league's price level at the
+ * start is a design choice, relative pay between players comes from value.js.
+ * @param {GameState} state
+ */
+function assignStartingContracts(state) {
+	const rng = stream(state.seed, "league", "contracts");
+	for (const team of state.teams) {
+		const roster = Object.values(state.players).filter((p) => p.teamId === team.id);
+		let fixed = team.scoutLevel * CONFIG.scoutCostPerLevel;
+		/** @type {{p: Player, raw: number}[]} */
+		const paid = [];
+		for (const p of roster) {
+			const market = marketSalary(projectWar(p, 0));
+			if (p.service < CONFIG.preArbYears) {
+				p.contract = { salary: CONFIG.minSalary, years: 1, kind: "min", signedYear: state.year };
+				fixed += CONFIG.minSalary;
+			} else if (p.service < CONFIG.preArbYears + CONFIG.arbYears) {
+				p.contract = { salary: CONFIG.minSalary, years: 1, kind: "arb", signedYear: state.year };
+				paid.push({ p, raw: market * ARB_SHARE[p.service - CONFIG.preArbYears] });
+			} else {
+				const years = rng.int(1, Math.min(5, Math.max(1, 36 - p.age)));
+				p.contract = { salary: CONFIG.minSalary, years, kind: "fa", signedYear: state.year };
+				paid.push({ p, raw: market * rng.range(0.85, 1.15) });
+			}
+		}
+		const target = team.budget * rng.range(PAYROLL_TARGET[0], PAYROLL_TARGET[1]);
+		const rawSum = paid.reduce((s, v) => s + v.raw, 0);
+		// One scale factor; salaries floor at the minimum, so correct a few times.
+		let f = rawSum > 0 ? (target - fixed) / rawSum : 1;
+		for (let pass = 0; pass < 4; pass++) {
+			let total = fixed;
+			for (const v of paid) {
+				v.p.contract.salary = clamp(round50(v.raw * Math.max(0, f)), CONFIG.minSalary, CONFIG.maxSalary);
+				total += v.p.contract.salary;
+			}
+			if (Math.abs(total - target) < team.budget * 0.02 || f <= 0) break;
+			f *= (target - fixed) / Math.max(1, total - fixed);
+		}
+	}
 }
