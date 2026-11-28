@@ -524,13 +524,15 @@ export function faAsk(state, playerId) {
 	if (!fa) return { years: 1, salary: clamp(round50(marketSalary(war) * level * POST_FA_SHARE), CONFIG.minSalary, CONFIG.maxSalary) };
 	let years = war < 0.5 ? 1 : clamp(Math.round((33 - p.age) / 2 + war / 1.5), 1, 6);
 	if (p.age >= 34) years = Math.min(years, 1);
+	// Late in FA a player still waiting takes a shorter deal, not a fire sale.
+	if (fa.round > 2) years = Math.max(1, years - (fa.round - 2));
 	let sum = 0;
 	for (let y = 0; y < years; y++) sum += marketSalary(projectWar(p, y)) * level;
 	const mult = Math.max(ASK_FLOOR, ASK_START - ASK_STEP * fa.round);
 	return { years, salary: clamp(round50((sum / years) * mult), CONFIG.minSalary, CONFIG.maxSalary) };
 }
 
-const ASK_START = 1.2, ASK_STEP = 0.15, ASK_FLOOR = 0.45, POST_FA_SHARE = 0.15;
+const ASK_START = 1.2, ASK_STEP = 0.1, ASK_FLOOR = 0.65, POST_FA_SHARE = 0.15;
 
 /** Salary already promised in open offers. @param {GameState} state @param {string} teamId @param {string} [exceptPlayer] */
 function pending(state, teamId, exceptPlayer) {

@@ -26,7 +26,7 @@ export const CONFIG = {
 	freeAgencyRounds: 6,
 
 	// Money
-	dollarsPerWar: 8000, // $K of market salary per projected WAR above replacement
+	dollarsPerWar: 4500, // $K of market salary per projected WAR above replacement; sized so league budgets can pay market (contracts.js priceLevel ~1)
 	budgetByMarket: { small: 95000, mid: 135000, large: 185000 },
 	startingScoutLevel: 2, // 0..4; each level narrows ranges
 	scoutCostPerLevel: 2500, // $K/yr, counts against payroll budget
