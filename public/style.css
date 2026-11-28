@@ -428,7 +428,7 @@ button.big small { font-size: 12px; font-weight: 400; opacity: 0.85; }
 	button.small { min-height: 44px; padding: 6px 12px; font-size: 13px; }
 	button.link { min-height: 44px; display: inline-flex; align-items: center; padding: 0 2px; }
 	button.x { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
-	button.plink { min-height: 44px; min-width: 0; display: inline-flex; align-items: center; padding: 0; }
+	button.plink { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; padding: 0; }
 	/* Names inside sentences stay inline text links (WCAG target-size exception). */
 	:is(p, .news li, .counter li, .problems li, .callout li) button.plink { display: inline; min-height: 0; }
 	button.dots { width: 44px; height: 44px; font-size: 20px; padding: 0 0 4px; }
