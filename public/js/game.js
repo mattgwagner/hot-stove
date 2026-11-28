@@ -8,7 +8,7 @@
 // is bumped when the next preseason opens (contracts.js and value.js rely on it).
 import { CONFIG } from "./config.js";
 import { generateLeague } from "./league.js";
-import { tradeDeadlineDay } from "./trade.js";
+import { tradeDeadlineDay, generateOffers, expireOffers } from "./trade.js";
 import { buildSchedule, simDays, simToDay, isRegularSeasonOver, startPlayoffs, simPlayoffs, standings, autoManage } from "./sim.js";
 import { computeSeasonWar, awards } from "./stats.js";
 import { generateDraftClass, startDraft, simDraftToUser, finishDraft, onTheClock } from "./draft.js";
@@ -29,6 +29,8 @@ const MAX_NEWS = 200;
  */
 export function newGame(seed, userTeamId) {
 	const state = generateLeague(seed, userTeamId);
+	state.tradeBlock = [];
+	state.tradeOffers = [];
 	generateDraftClass(state);
 	aiFillRosters(state);
 	buildSchedule(state);
@@ -94,6 +96,8 @@ export function sim(state, howFar) {
 	let streak = 0;
 	for (let i = games.length - 1; i >= 0 && games[i].win === games[games.length - 1].win; i--) streak++;
 	if (isRegularSeasonOver(state)) endRegularSeason(state);
+	// AI clubs call about the user's players (none once the deadline has passed)
+	const offers = generateOffers(state, { days: state.day - fromDay });
 	/** What just happened, for the post-sim view. */
 	state.lastSim = {
 		fromDay, toDay,
@@ -104,6 +108,7 @@ export function sim(state, howFar) {
 		news: before.newsTop === undefined ? state.news.slice() : (state.news.indexOf(before.newsTop) < 0 ? state.news.slice() : state.news.slice(0, state.news.indexOf(before.newsTop))),
 		transactions: state.transactions.slice(state.transactions.lastIndexOf(before.lastTx) + 1),
 		seasonOver: state.phase !== "regular",
+		offers: offers.map((o) => o.id),
 	};
 	trim(state);
 	return { ok: true };
@@ -135,6 +140,7 @@ export function playPlayoffs(state) {
 	state.phase = "draft";
 	startDraft(state);
 	simDraftToUser(state);
+	generateOffers(state);
 	return { ok: true, champion, runnerUp };
 }
 
@@ -167,6 +173,7 @@ export function finishDraftPhase(state) {
 	setBudgets(state);
 	const oc = offseasonContracts(state);
 	addNews(state, `Offseason: ${ret.length} retirements, ${oc.freeAgents?.length ?? 0} players hit free agency`);
+	generateOffers(state);
 	trim(state);
 	return { ok: true, dev, retired: ret, contracts: oc };
 }
@@ -176,6 +183,7 @@ export function openFreeAgency(state) {
 	assertPhase(state, "offseason");
 	state.phase = "freeagency";
 	startFreeAgency(state);
+	generateOffers(state);
 	return { ok: true };
 }
 
@@ -211,6 +219,7 @@ export function nextPreseason(state) {
 	buildSchedule(state);
 	for (const t of state.teams) autoManage(state, t.id);
 	addNews(state, `Spring training opens for ${state.year}`);
+	expireOffers(state);
 	trim(state);
 	return { ok: true };
 }
@@ -261,5 +270,7 @@ export const exportSave = (state) => JSON.stringify(state);
 export function importSave(raw) {
 	const s = JSON.parse(raw);
 	if (!s || s.version !== 1 || !s.players || !Array.isArray(s.teams)) throw new Error("That isn't a Hot Stove save.");
+	s.tradeBlock ??= []; // added after v1 shipped
+	s.tradeOffers ??= [];
 	return s;
 }

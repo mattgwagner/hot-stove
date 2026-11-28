@@ -3,6 +3,7 @@
 // app.state (fast: tables are a few hundred rows at most).
 import * as G from "../game.js";
 import { getTeam } from "../contracts.js";
+import { openOffers } from "../trade.js";
 import { h } from "./dom.js";
 import { app, ui, layout, MQ } from "./store.js";
 import { resetViewCache, PHASE_LABEL } from "./format.js";
@@ -116,6 +117,10 @@ function badge(state, id) {
 	if (id === "draft") on = state.phase === "draft" && state.draft?.picks?.[state.draft.current]?.teamId === state.userTeamId;
 	if (id === "fa") on = state.phase === "freeagency" && G.isFreeAgencyOpen(state);
 	if (id === "offseason") on = state.phase === "offseason";
+	if (id === "trade") {
+		const n = openOffers(state).length;
+		if (n) return h("span", { class: "tab-count", id: "trade-offer-count", "aria-label": `${n} trade offer${n === 1 ? "" : "s"}` }, h("span", { class: "dot" }), ` ${n}`);
+	}
 	return on ? h("span", { class: "dot", title: "Needs your attention" }) : null;
 }
 

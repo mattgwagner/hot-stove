@@ -130,7 +130,9 @@ export function marketSalary(war) {
 /**
  * Year-by-year projection over remaining contract plus remaining team control
  * (pre-arb at the minimum, arb years at ~25/40/60% of market), up to HORIZON.
- * Arb years where the club would non-tender (salary > value) end control.
+ * Arb years where the club would non-tender (salary > value) end control; pre-arb
+ * years past the signed deal that aren't worth the minimum are skipped (the club
+ * would release him; a prospect who grows into value later still counts then).
  * Service is assumed to accrue in years the player is on the MLB roster or
  * projects as a regular (>= 1 WAR).
  * Undrafted prospects (no contract, `prospect`) are valued as a fresh pre-arb signing.
@@ -153,6 +155,9 @@ export function controlYears(p) {
 			guaranteed = true;
 		} else if (svc < CONFIG.preArbYears) {
 			salary = CONFIG.minSalary;
+			// not worth the minimum: the club would cut him rather than pay it (no
+			// obligation past the signed deal), so the year is neither value nor cost
+			if (war * CONFIG.dollarsPerWar < salary) continue;
 		} else if (svc < CONTROL_YEARS) {
 			salary = Math.max(CONFIG.minSalary, Math.round((ARB_SHARE[svc - CONFIG.preArbYears] * marketSalary(war)) / 50) * 50);
 			if (war * CONFIG.dollarsPerWar < salary) break; // non-tender

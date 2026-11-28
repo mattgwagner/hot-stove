@@ -6,7 +6,7 @@ import { CONFIG } from "../public/js/config.js";
 import { orgPlayers, packageValue, perceivedSurplus, surplusValue } from "../public/js/value.js";
 import {
 	evaluateTrade, counterOffer, whatWouldItTake, executeTrade, isTradeWindowOpen, tradeDeadlineDay, contentionStatus, payroll,
-	proposeTrade, MARGIN_BASE_WAR,
+	proposeTrade, MARGIN_BASE_WAR, generateOffers, openOffers, acceptOffer, declineOffer, counterFromOffer,
 } from "../public/js/trade.js";
 
 const USER = "ELM";
@@ -101,23 +101,77 @@ test("quantity for quality: three decent players don't buy a club's best player"
 	assert.ok(tried > 0, "no 3-for-1 packages found to test");
 });
 
-test("40-man legality and payroll budget are hard blockers", () => {
+test("a full AI club cuts a minimum-salary farmhand to take an extra body", () => {
 	const s = fresh();
 	assert.equal(orgPlayers(s, AI).length, 40);
 	const mine = bySurplus(s, USER);
 	const theirWorst = bySurplus(s, AI).at(-1);
-	const ev = evaluateTrade(s, { fromTeam: USER, toTeam: AI, give: [mine[0].id, mine[1].id], get: [theirWorst.id] }, { record: false });
+	const pr = { fromTeam: USER, toTeam: AI, give: [mine[0].id, mine[1].id], get: [theirWorst.id] };
+	const ev = evaluateTrade(s, pr, { record: false });
+	assert.equal(ev.accept, true, ev.reason);
+	assert.equal(ev.aiReleases.length, 1);
+	const cut = s.players[ev.aiReleases[0]];
+	assert.equal(cut.teamId, AI);
+	assert.equal(cut.level, "FARM");
+	assert.equal(cut.contract.salary, CONFIG.minSalary);
+	assert.ok(ev.reason.includes(`We'd release ${cut.first} ${cut.last} to make room.`), ev.reason);
+	// he's valued in the AI's math, at about nothing
+	assert.ok(Math.abs(packageValue(s, AI, [], [cut.id]).gives) < 0.3 * CONFIG.dollarsPerWar);
+	const dead = s.teams.find((t) => t.id === AI).deadMoney.length;
+	const r = executeTrade(s, pr);
+	assert.ok(r.ok);
+	assert.equal(cut.teamId, null);
+	assert.equal(orgPlayers(s, AI).length, 40);
+	assert.equal(s.teams.find((t) => t.id === AI).deadMoney.length, dead + 1);
+	assert.ok(s.transactions.some((t) => t.kind === "release" && t.players.includes(cut.id)));
+});
+
+test("a user who'd end over 40 must name releases; then the trade releases them", () => {
+	const s = fresh();
+	assert.equal(orgPlayers(s, USER).length, 40);
+	makeRoom(s, AI, 1); // so the AI side isn't the constraint
+	const mine = bySurplus(s, USER);
+	const theirs = bySurplus(s, AI);
+	const pr = { fromTeam: USER, toTeam: AI, give: [mine[0].id], get: [theirs.at(-1).id, theirs.at(-2).id] };
+	const ev = evaluateTrade(s, pr, { record: false });
 	assert.equal(ev.accept, false);
-	assert.match(ev.reason, /40-man/);
+	assert.equal(ev.userMustRelease, 1);
+	assert.equal(ev.suggestedUserReleases.length, 1);
+	assert.match(ev.reason, /release a player to fit 40/);
+	const sug = s.players[ev.suggestedUserReleases[0]];
+	assert.equal(sug.level, "FARM");
+	assert.equal(sug.contract.salary, CONFIG.minSalary);
+	// the AI would take it: the counter is the same deal with the suggested cut
+	const r = proposeTrade(s, pr);
+	assert.deepEqual(r.counter?.userReleases, ev.suggestedUserReleases);
+	assert.match(r.ask, /to fit 40/);
+	// releases must be the user's own players
+	assert.equal(evaluateTrade(s, { ...pr, userReleases: [theirs[5].id] }, { record: false }).accept, false);
+	const ok = { ...pr, userReleases: ev.suggestedUserReleases };
+	assert.equal(evaluateTrade(s, ok, { record: false }).accept, true);
+	assert.ok(executeTrade(s, ok).ok);
+	assert.equal(sug.teamId, null);
+	assert.equal(orgPlayers(s, USER).length, 40);
+});
+
+test("payroll blocks are hard and say how much", () => {
+	const s = fresh();
+	const ai = s.teams.find((t) => t.id === AI);
+	ai.budget = payroll(s, AI);
+	const pricey = orgPlayers(s, USER).sort((a, b) => b.contract.salary - a.contract.salary)[0];
+	const cheap = orgPlayers(s, AI).filter((p) => p.contract.salary === CONFIG.minSalary)[0];
+	const ev = evaluateTrade(s, { fromTeam: USER, toTeam: AI, give: [pricey.id], get: [cheap.id] }, { record: false });
+	assert.equal(ev.accept, false);
+	const over = ((pricey.contract.salary - cheap.contract.salary) / 1000).toFixed(1);
+	assert.equal(ev.reason, `That puts us $${over}M over budget.`);
 
 	const s2 = fresh();
-	const ai = s2.teams.find((t) => t.id === AI);
-	ai.budget = payroll(s2, AI);
-	const pricey = orgPlayers(s2, USER).sort((a, b) => b.contract.salary - a.contract.salary)[0];
-	const cheap = orgPlayers(s2, AI).filter((p) => p.contract.salary === CONFIG.minSalary)[0];
-	const ev2 = evaluateTrade(s2, { fromTeam: USER, toTeam: AI, give: [pricey.id], get: [cheap.id] }, { record: false });
-	assert.equal(ev2.accept, false);
-	assert.match(ev2.reason, /salary/i);
+	const me = s2.teams.find((t) => t.id === USER);
+	me.budget = payroll(s2, USER);
+	const theirPricey = orgPlayers(s2, AI).sort((a, b) => b.contract.salary - a.contract.salary)[0];
+	const myCheap = orgPlayers(s2, USER).filter((p) => p.contract.salary === CONFIG.minSalary)[0];
+	const ev2 = evaluateTrade(s2, { fromTeam: USER, toTeam: AI, give: [myCheap.id], get: [theirPricey.id] }, { record: false });
+	assert.ok(ev2.issues.some((x) => /^That puts you \$[\d.]+M over your budget\.$/.test(x)), ev2.issues.join(" | "));
 });
 
 test("probing: noise is fixed (no re-rolls) and repeated tweaks raise the bar", () => {
@@ -162,10 +216,7 @@ test("whatWouldItTake builds a package the AI accepts", () => {
 	assert.ok(w, "no package");
 	assert.equal(w.evaluation.accept, true);
 	assert.ok(w.proposal.give.length >= 1 && w.proposal.give.length <= 4);
-	assert.equal(w.proposal.get[0], target.id);
-	// anything else on their side is a throw-in for 40-man room
-	for (const id of w.proposal.get.slice(1)) assert.equal(s.players[id].teamId, AI);
-	assert.ok(orgPlayers(s, AI).length - w.proposal.get.length + w.proposal.give.length <= CONFIG.mlbRoster + CONFIG.farmMax);
+	assert.deepEqual(w.proposal.get, [target.id]);
 });
 
 test("proposeTrade: every no says why and what would get it done", () => {
@@ -198,18 +249,6 @@ test("proposeTrade: every no says why and what would get it done", () => {
 		} else assert.match(r.ask, /not moving|not interested|tomorrow|payroll|roster room/);
 	}
 	assert.ok(nos > 0 && counters > 0, `${nos} nos, ${counters} counters, ${packages} packages`);
-});
-
-test("proposeTrade: roster-blocked deals still get a counter", () => {
-	const s = fresh();
-	assert.equal(orgPlayers(s, AI).length, 40);
-	const mine = bySurplus(s, USER);
-	const theirWorst = bySurplus(s, AI).at(-1);
-	const r = proposeTrade(s, { fromTeam: USER, toTeam: AI, give: [mine[0].id, mine[1].id], get: [theirWorst.id] });
-	assert.equal(r.evaluation.accept, false);
-	assert.match(r.evaluation.reason, /40-man/);
-	assert.ok(r.counter, r.ask);
-	assert.equal(evaluateTrade(s, r.counter, { record: false }).issues.length, 0);
 });
 
 test("proposeTrade: says so plainly when nothing works", () => {
@@ -258,4 +297,109 @@ test("contentionStatus is re-exported and valid", () => {
 	const t0 = performance.now();
 	for (let i = 0; i < 50; i++) packageValue(s, AI, [orgPlayers(s, USER)[i % 30].id], [orgPlayers(s, AI)[i % 30].id]);
 	assert.ok(performance.now() - t0 < 2000);
+});
+
+// ---------------------------------------------------------------- AI offers
+
+/** A league in season with 3 of the user's useful players on the block. */
+function blockState() {
+	const s = fresh();
+	s.phase = "regular";
+	s.day = 20;
+	s.tradeBlock = bySurplus(s, USER).slice(3, 6).map((p) => p.id);
+	s.tradeOffers = [];
+	return s;
+}
+
+test("generateOffers: deterministic, offers the club itself would accept", () => {
+	const a = blockState();
+	const b = blockState();
+	const oa = generateOffers(a, { days: 30 });
+	const ob = generateOffers(b, { days: 30 });
+	assert.ok(oa.length >= 1 && oa.length <= 3, `${oa.length} offers`);
+	assert.deepEqual(oa, ob);
+	for (const o of oa) {
+		assert.ok(o.give.length >= 1 && o.get.length >= 1);
+		assert.ok(o.note.length > 5 && a.news.includes(o.note));
+		const ev = evaluateTrade(a, { fromTeam: USER, toTeam: o.fromTeam, give: o.give, get: o.get, userReleases: o.userReleases }, { record: false });
+		assert.equal(ev.accept, true, ev.reason);
+		if (!o.unsolicited) assert.ok(o.give.every((id) => a.tradeBlock.includes(id)));
+	}
+	// nothing on the block, no deadline: only the rare unsolicited bid
+	const c = blockState();
+	c.tradeBlock = [];
+	assert.ok(generateOffers(c, { days: 30 }).every((o) => o.unsolicited));
+	// window shut: nothing, and the open offers go away
+	a.day = tradeDeadlineDay(a) + 1;
+	assert.deepEqual(generateOffers(a, { days: 7 }), []);
+	assert.equal(openOffers(a).length, 0);
+});
+
+test("offers expire: 7 game days in season, the next phase in the offseason", () => {
+	const s = blockState();
+	const made = generateOffers(s, { days: 30 });
+	assert.ok(made.length);
+	s.day += 7;
+	assert.equal(openOffers(s).length, made.length);
+	s.day += 1;
+	assert.equal(openOffers(s).length, 0);
+
+	const o = blockState();
+	o.phase = "offseason";
+	o.day = 0;
+	let got = [];
+	for (let y = 0; y < 6 && !got.length; y++) {
+		o.year += y ? 1 : 0;
+		got = generateOffers(o);
+	}
+	assert.ok(got.length, "no offseason offers");
+	assert.ok(got.every((x) => x.expiresDay === null && x.expiresPhase === "offseason"));
+	o.phase = "freeagency";
+	assert.equal(openOffers(o).length, 0);
+});
+
+test("acceptOffer re-validates: moved players, a changed mind, then a clean accept", () => {
+	const s = blockState();
+	const offers = generateOffers(s, { days: 30 });
+	assert.ok(offers.length >= 1);
+	const [first] = offers;
+	// one of their players moves elsewhere: off the table
+	const theirs = s.players[first.get[0]];
+	const home = theirs.teamId;
+	theirs.teamId = s.teams.find((t) => t.id !== home && t.id !== USER).id;
+	const r1 = acceptOffer(s, first.id);
+	assert.equal(r1.ok, false);
+	assert.match(r1.reason, /off the table|gone/);
+	theirs.teamId = home;
+
+	// fresh offers; the user's player collapses before the user says yes: the club pulls it
+	const s2 = blockState();
+	const o2 = generateOffers(s2, { days: 30 })[0];
+	const mine = s2.players[o2.give[0]];
+	for (const k of Object.keys(mine.ratings)) mine.ratings[k] = 20;
+	for (const k of Object.keys(mine.potential)) mine.potential[k] = 20;
+	const r2 = acceptOffer(s2, o2.id);
+	assert.equal(r2.ok, false);
+	assert.match(r2.reason, /pulled the offer/);
+	assert.ok(!openOffers(s2).some((x) => x.id === o2.id));
+
+	// a clean accept executes, clears the offer and the block entry
+	const s3 = blockState();
+	const o3 = generateOffers(s3, { days: 30 })[0];
+	const r3 = acceptOffer(s3, o3.id);
+	assert.equal(r3.ok, true, r3.reason);
+	for (const id of o3.give) assert.equal(s3.players[id].teamId, o3.fromTeam);
+	for (const id of o3.get) assert.equal(s3.players[id].teamId, USER);
+	assert.ok(!openOffers(s3).some((x) => x.id === o3.id));
+	assert.ok(o3.give.every((id) => !s3.tradeBlock.includes(id)));
+	assert.ok(s3.transactions.some((t) => t.kind === "trade"));
+
+	// decline and counter
+	const s4 = blockState();
+	const o4 = generateOffers(s4, { days: 30 })[0];
+	const c = counterFromOffer(s4, o4.id);
+	assert.deepEqual(c?.give, o4.give);
+	assert.equal(c?.toTeam, o4.fromTeam);
+	assert.deepEqual(declineOffer(s4, o4.id), { ok: true });
+	assert.ok(!openOffers(s4).some((x) => x.id === o4.id));
 });

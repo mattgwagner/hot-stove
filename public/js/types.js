@@ -166,9 +166,26 @@
  * @property {SeasonHistory[]} history
  * @property {string[]} news              newest first, short lines
  * @property {number} nextPlayerId
- * @property {any} [lastSim]     game.js: what happened in the last sim chunk (user record delta, streak, games, news, transactions)
+ * @property {any} [lastSim]     game.js: what happened in the last sim chunk (user record delta, streak, games, news, transactions, offers = ids of new trade offers)
  * @property {any} [devReport]   game.js: last offseason's development report for the user's org
  * @property {{window:string, counts:Object<string, number>}} [tradeTalks]  owned by trade.js: trade-probe fatigue for the current day (window = "year|phase|day")
+ * @property {string[]} [tradeBlock]     user's players on the trade block (AI clubs make offers for them); missing in old saves = []
+ * @property {TradeOffer[]} [tradeOffers]  owned by trade.js: open offers from AI clubs to the user
+ */
+
+/**
+ * An AI club's standing offer to the user (trade.js generateOffers).
+ * @typedef {object} TradeOffer
+ * @property {string} id
+ * @property {string} fromTeam   the AI club making the offer
+ * @property {string[]} give     the user's players it wants
+ * @property {string[]} get      its players the user would receive
+ * @property {string[]} [userReleases]  suggested cuts when the user would end over 40
+ * @property {{year:number, phase:Phase, day:number}} made
+ * @property {number|null} expiresDay   last regular-season day it stands (in season), else null
+ * @property {Phase|null} expiresPhase  in the offseason: it stands only while the phase is this one
+ * @property {string} note       "Bayport called about Quinn Rhodes"
+ * @property {boolean} unsolicited  for a player who wasn't on the block
  */
 
 export {};

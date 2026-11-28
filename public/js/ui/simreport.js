@@ -7,6 +7,7 @@ import { h, table, section } from "./dom.js";
 import { app, ui, scratch, layout } from "./store.js";
 import { teamChip, rate3 } from "./format.js";
 import { newsLines } from "./dashboard.js";
+import { openOffers } from "../trade.js";
 
 /** @typedef {import("../types.js").GameState} GameState */
 /**
@@ -20,6 +21,7 @@ import { newsLines } from "./dashboard.js";
  * @property {string[]} news
  * @property {import("../types.js").Transaction[]} transactions
  * @property {boolean} seasonOver
+ * @property {string[]} [offers]   ids of trade offers that came in during this sim
  */
 
 /** @param {GameState} state */
@@ -88,10 +90,17 @@ export function simReport(state) {
 	);
 
 	const tx = txAll.filter((t) => t.kind !== "promote" && t.kind !== "demote");
+	const fresh = new Set(ls.offers ?? []);
+	const newOffers = openOffers(state).filter((o) => fresh.has(o.id));
+	const offerBox = newOffers.length
+		? section(`Trade offers (${newOffers.length})`, h("button", { type: "button", class: "link", id: "sim-see-offers", onclick: () => ui(() => (app.view = "trade")) }, "See offers"),
+				h("ul", { class: "news", id: "sim-offers" }, newOffers.map((o) => h("li", null, o.note))))
+		: null;
 	return h(
 		"div",
 		{ class: "simreport" },
 		headline,
+		offerBox,
 		section(`Your games (${ls.games.length})`, null, ls.games.length ? strip : h("p", { class: "dim" }, "No games for you in this stretch.")),
 		h(
 			"div",

@@ -35,8 +35,13 @@ export const app = {
 	menu: null,
 	/** @type {{kind:"ok"|"err"|"info", text:string}|null} */
 	flash: null,
-	/** Players the user flagged for trade (ids). */
-	tradeBlock: /** @type {string[]} */ ([]),
+	/** Players the user flagged for trade (ids). Saved with the game as state.tradeBlock. */
+	get tradeBlock() {
+		return this.state ? (this.state.tradeBlock ??= []) : [];
+	},
+	set tradeBlock(/** @type {string[]} */ v) {
+		if (this.state) this.state.tradeBlock = v;
+	},
 	/** Screen-specific scratch state, keyed by screen. */
 	/** @type {Record<string, any>} */
 	scratch: {},

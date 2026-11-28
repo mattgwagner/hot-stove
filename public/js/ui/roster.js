@@ -158,7 +158,8 @@ export function playerMenu(state, m) {
 			mine && canNonTender(state, p) ? item("Non-tender…", () => set({ mode: "nontender" })) : null,
 			mine ? item("Release…", () => set({ mode: "release" })) : null,
 			mine
-				? item(app.tradeBlock.includes(p.id) ? "Remove from trade block" : "Add to trade block", () => ui(() => {
+				? item(app.tradeBlock.includes(p.id) ? "Remove from trade block" : "Add to trade block", () => act(() => {
+						// saved with the game: AI clubs call about players on the block
 						app.tradeBlock = app.tradeBlock.includes(p.id) ? app.tradeBlock.filter((x) => x !== p.id) : [...app.tradeBlock, p.id];
 						app.menu = null;
 					}))
