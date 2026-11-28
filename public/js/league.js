@@ -88,11 +88,11 @@ export function generateLeague(seed, userTeamId) {
 			lineup: [], rotation: [], rotationIndex: 0, deadMoney: [],
 		};
 		state.teams.push(team);
-		const teamTilt = rng.normal(0, 1.5); // some clubs start better than others
+		const teamTilt = rng.normal(0, 0.75); // some clubs start better than others
 		for (const [type, slot, count] of MLB_TEMPLATE) {
 			for (let i = 0; i < /** @type {number} */ (count); i++) {
 				const age = Math.round(clamp(rng.normal(28.5 + MARKET_AGE_SHIFT[c.market], 3.5), 22, 38));
-				const quality = clamp(rng.normal(50 + teamTilt + (i === 0 ? 2 : -3), 6), 30, 78);
+				const quality = clamp(rng.normal(50 + teamTilt + (i === 0 ? 2 : -3), 4.5), 30, 78);
 				const readiness = age >= 27 ? 1 : clamp(0.78 + (age - 22) * 0.045, 0.6, 1);
 				const p = makePlayer(rng, {
 					id: newId(), age, type: /** @type {any} */ (type), quality, readiness,

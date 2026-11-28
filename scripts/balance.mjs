@@ -12,7 +12,6 @@ import { overall } from "../public/js/players.js";
 const SEEDS = ["alpha", "bravo", "charlie", "delta", "echo"];
 const SEASONS = 3;
 const GAMES = 150;
-const scale = (w) => Math.round((w * GAMES) / 162);
 
 const RANGES = {
 	avg: [0.24, 0.265],
@@ -22,9 +21,12 @@ const RANGES = {
 	hrLeader: [32, 55],
 	kPct: [19, 25],
 	bbPct: [7.5, 9.5],
-	// Team wins spread "about 60 to 100" per 162, scaled to 150 games, averaged over seasons.
-	minWins: [scale(52), scale(68)],
-	maxWins: [scale(92), scale(108)],
+	// Team wins spread "about 60 to 100" per 162, scaled to 150 games: season min/max averaged
+	// over all seasons, and no single season's extreme past ~50 / ~100.
+	minWins: [58, 66],
+	maxWins: [86, 95],
+	floorWins: [50, 75],
+	ceilWins: [75, 100],
 };
 
 const t0 = performance.now();
@@ -101,10 +103,12 @@ check("K%", mean("kPct"), RANGES.kPct, f1);
 check("BB%", mean("bbPct"), RANGES.bbPct, f1);
 check("Fewest wins (avg)", mean("minWins"), RANGES.minWins, f1);
 check("Most wins (avg)", mean("maxWins"), RANGES.maxWins, f1);
+check("Fewest wins (any season)", Math.min(...seasons.map((s) => s.minWins)), RANGES.floorWins, (x) => x.toFixed(0));
+check("Most wins (any season)", Math.max(...seasons.map((s) => s.maxWins)), RANGES.ceilWins, (x) => x.toFixed(0));
 // Every individual season's HR leader also stays sane.
 check("HR leader (min season)", Math.min(...seasons.map((s) => s.hrLeader)), [RANGES.hrLeader[0] - 6, RANGES.hrLeader[1]], f1);
 check("HR leader (max season)", Math.max(...seasons.map((s) => s.hrLeader)), [RANGES.hrLeader[0], RANGES.hrLeader[1] + 6], f1);
-check("OPS gap 60 vs 45 OVR", quality.ops60 - quality.ops45, [0.1, 0.4], f3);
+check("OPS gap 60 vs 45 OVR", quality.ops60 - quality.ops45, [0.18, 0.4], f3);
 check("WAR/600 gap 60 vs 45 OVR", quality.war60 - quality.war45, [2.5, 9], f2);
 check("SP ERA gap 45 vs 60 OVR", quality.era45 - quality.era60, [0.7, 3], f2);
 const maxSimMs = Math.max(...seasons.map((s) => s.simMs));

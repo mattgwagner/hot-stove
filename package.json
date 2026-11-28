@@ -5,11 +5,12 @@
   "scripts": {
     "start": "node scripts/serve.mjs",
     "typecheck": "npx -y -p typescript@5.9.3 tsc -p jsconfig.json",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
+    "economy": "node scripts/economy.mjs 10 econ-1,econ-2,econ-3 --real-sim",
     "balance": "node scripts/balance.mjs",
     "exploit": "node scripts/exploit.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run typecheck && npm test && npm run balance && npm run exploit && npm run smoke",
+    "check": "npm run typecheck && npm test && npm run balance && npm run economy && npm run exploit && npm run smoke",
     "deploy": "npx -y wrangler deploy"
   }
 }

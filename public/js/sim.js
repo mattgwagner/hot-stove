@@ -27,10 +27,10 @@ export const SIM = {
 	lgHR: 0.026,
 	lgBABIP: 0.294,
 	// rating sensitivities (per 10 rating points, exponential)
-	batK: 0.11, batKeye: 0.025, batBB: 0.12, batHR: 0.22, batHRcontact: 0.02,
-	pitK: 0.1, pitBB: 0.12, pitHR: 0.11, pitHRcontrol: 0.025,
+	batK: 0.145, batKeye: 0.035, batBB: 0.155, batHR: 0.28, batHRcontact: 0.025,
+	pitK: 0.12, pitBB: 0.14, pitHR: 0.13, pitHRcontrol: 0.03,
 	// BABIP (linear, per rating point)
-	babipContact: 0.00075, babipSpeed: 0.00035, babipStuff: 0.0004, babipDefense: 0.0008,
+	babipContact: 0.001, babipSpeed: 0.00045, babipStuff: 0.0005, babipDefense: 0.0009,
 	doubleShare: 0.2, tripleShare: 0.018,
 	errorRate: 0.017,
 };

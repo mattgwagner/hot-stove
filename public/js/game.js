@@ -8,10 +8,12 @@
 // is bumped when the next preseason opens (contracts.js and value.js rely on it).
 import { CONFIG } from "./config.js";
 import { generateLeague } from "./league.js";
-import { buildSchedule, simDays, simToDay, isRegularSeasonOver, tradeDeadlineDay, startPlayoffs, simPlayoffs, standings, autoManage } from "./sim.js";
+import { tradeDeadlineDay } from "./trade.js";
+import { buildSchedule, simDays, simToDay, isRegularSeasonOver, startPlayoffs, simPlayoffs, standings, autoManage } from "./sim.js";
 import { computeSeasonWar, awards } from "./stats.js";
 import { generateDraftClass, startDraft, simDraftToUser, finishDraft, onTheClock } from "./draft.js";
 import { ageAndDevelop, retirements } from "./develop.js";
+import { overall, fullName } from "./players.js";
 import { setBudgets, offseasonContracts, startFreeAgency, runFaRound, finishFreeAgency, aiFillRosters, rosterProblems, addNews, faOpen } from "./contracts.js";
 
 /** @typedef {import("./types.js").GameState} GameState */
@@ -61,7 +63,7 @@ export function startSeason(state) {
 }
 
 /**
- * Sim `days` regular-season days (stops at the deadline if crossing it, so the
+ * Sim `days` regular-season days (stops ON deadline day if crossing it, while trades are still open, so the
  * user gets a last look), then rolls into the playoffs when the season ends.
  * @param {GameState} state
  * @param {number|"deadline"|"end"} howFar
@@ -70,15 +72,38 @@ export function sim(state, howFar) {
 	assertPhase(state, "regular");
 	if (blockers(state).length) return { ok: false, error: blockers(state).join(" ") };
 	const deadline = tradeDeadlineDay(state);
-	if (howFar === "deadline") simToDay(state, deadline + 1);
+	const user = state.teams.find((t) => t.id === state.userTeamId);
+	const before = { day: state.day, wins: user.record.wins, losses: user.record.losses, news: state.news.length, tx: state.transactions.length };
+	if (howFar === "deadline") simToDay(state, Math.max(state.day, deadline));
 	else if (howFar === "end") simDays(state, 1e6);
 	else {
 		const target = state.day + howFar;
-		if (state.day <= deadline && target > deadline + 1) simToDay(state, deadline + 1);
+		if (state.day < deadline && target > deadline) simToDay(state, deadline);
 		else simToDay(state, target);
 	}
-	if (state.day === deadline + 1) addNews(state, "The trade deadline has passed");
+	if (state.day === deadline && before.day < deadline) addNews(state, "Deadline day: last chance to make a trade");
+	if (state.day > deadline && before.day <= deadline) addNews(state, "The trade deadline has passed");
+	const fromDay = before.day, toDay = state.day;
+	const games = state.schedule
+		.filter((g) => g.day >= fromDay && g.day < toDay && g.score && (g.home === user.id || g.away === user.id))
+		.map((g) => {
+			const home = g.home === user.id;
+			const us = home ? g.score.home : g.score.away, them = home ? g.score.away : g.score.home;
+			return { day: g.day, opp: home ? g.away : g.home, home, us, them, win: us > them };
+		});
+	let streak = 0;
+	for (let i = games.length - 1; i >= 0 && games[i].win === games[games.length - 1].win; i--) streak++;
 	if (isRegularSeasonOver(state)) endRegularSeason(state);
+	/** What just happened, for the post-sim view. */
+	state.lastSim = {
+		fromDay, toDay,
+		wins: user.record.wins - before.wins, losses: user.record.losses - before.losses,
+		streak: games.length ? `${games[games.length - 1].win ? "W" : "L"}${streak}` : "",
+		games,
+		news: state.news.slice(0, Math.max(0, state.news.length - before.news)),
+		transactions: state.transactions.slice(before.tx),
+		seasonOver: state.phase !== "regular",
+	};
 	trim(state);
 	return { ok: true };
 }
@@ -123,8 +148,21 @@ export function finishDraftPhase(state) {
 	assertPhase(state, "draft");
 	finishDraft(state);
 	state.phase = "offseason";
+	const org = Object.values(state.players).filter((p) => p.teamId === state.userTeamId && !p.retired);
+	const snap = new Map(org.map((p) => [p.id, { age: p.age, ovr: overall(p), ratings: { ...p.ratings } }]));
 	const dev = ageAndDevelop(state);
 	const ret = retirements(state);
+	const busts = new Set(dev.busts), breakouts = new Set(dev.breakouts);
+	/** Offseason development report for the user's org (current ratings are exact for your own players). */
+	state.devReport = {
+		year: state.year,
+		players: org.map((p) => {
+			const b = snap.get(p.id);
+			const delta = overall(p) - b.ovr;
+			const tag = p.retired ? "retired" : breakouts.has(p.id) ? "breakout" : busts.has(p.id) ? "bust" : delta >= 3 ? "rose" : delta <= -3 ? "fell" : "steady";
+			return { id: p.id, name: fullName(p), level: p.level, ageBefore: b.age, before: b.ovr, after: overall(p), delta, tag, ratingsBefore: b.ratings, ratingsAfter: { ...p.ratings } };
+		}).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)),
+	};
 	setBudgets(state);
 	const oc = offseasonContracts(state);
 	addNews(state, `Offseason: ${ret.length} retirements, ${oc.freeAgents?.length ?? 0} players hit free agency`);
