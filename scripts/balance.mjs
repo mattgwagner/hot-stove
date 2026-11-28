@@ -2,12 +2,17 @@
 // must land in range. Writes the report to docs/balance.md; exits 1 on failure.
 // Between seasons it does a crude carry-over only (age +1, reset records); real
 // development/contracts live in develop.js / contracts.js.
+// Also checks the star supply of a new game (game.js newGame, so AI rosters are
+// filled as the player sees them) and of the draft classes. The same star counts
+// after six seasons of the real offseason loop are gated in economy.mjs.
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { generateLeague } from "../public/js/league.js";
 import { buildSchedule, simToEnd, standings } from "../public/js/sim.js";
 import { computeSeasonWar, yearTotals, avg, obp, slg, ops, era, fip } from "../public/js/stats.js";
 import { overall } from "../public/js/players.js";
+import { newGame } from "../public/js/game.js";
+import { generateDraftClass } from "../public/js/draft.js";
 
 const SEEDS = ["alpha", "bravo", "charlie", "delta", "echo"];
 const SEASONS = 3;
@@ -27,7 +32,15 @@ const RANGES = {
 	maxWins: [86, 95],
 	floorWins: [50, 75],
 	ceilWins: [75, 100],
+	// Stars (org players by current overall), averaged over the seeds at new game.
+	stars65: [25, 40],
+	stars70: [6, 12],
+	bestPlayer: [74, 80],
+	// Draft prospects with 70+ true potential, per class (3 classes per seed).
+	draft70: [2, 6],
+	draft70min: [1, 20],
 };
+const DRAFT_CLASSES = 3;
 
 const t0 = performance.now();
 const seasons = [];
@@ -76,6 +89,21 @@ for (const seed of SEEDS) {
 
 const mean = (k) => seasons.reduce((a, s) => a + s[k], 0) / seasons.length;
 
+/** Star supply at new game and in the draft, per seed. */
+const stars = SEEDS.map((seed) => {
+	const g = newGame(seed, "BAY");
+	const org = Object.values(g.players).filter((p) => p.teamId).map((p) => overall(p));
+	const classes = [];
+	for (let k = 0; k < DRAFT_CLASSES; k++) {
+		if (k > 0) g.draft = null;
+		const ids = generateDraftClass(g, g.year + k);
+		classes.push(ids.filter((id) => overall(g.players[id], "potential") >= 70).length);
+	}
+	return { seed, s65: org.filter((o) => o >= 65).length, s70: org.filter((o) => o >= 70).length, best: Math.max(...org), classes };
+});
+const starMean = (k) => stars.reduce((a, s) => a + s[k], 0) / stars.length;
+const draftCounts = stars.flatMap((s) => s.classes);
+
 /** least squares y = a + b x, evaluated at x */
 function fit(rows, yi) {
 	const n = rows.length;
@@ -111,6 +139,11 @@ check("HR leader (max season)", Math.max(...seasons.map((s) => s.hrLeader)), [RA
 check("OPS gap 60 vs 45 OVR", quality.ops60 - quality.ops45, [0.18, 0.4], f3);
 check("WAR/600 gap 60 vs 45 OVR", quality.war60 - quality.war45, [2.5, 9], f2);
 check("SP ERA gap 45 vs 60 OVR", quality.era45 - quality.era60, [0.7, 3], f2);
+check("Players 65+ at new game (avg)", starMean("s65"), RANGES.stars65, f1);
+check("Players 70+ at new game (avg)", starMean("s70"), RANGES.stars70, f1);
+check("Best player at new game (avg)", starMean("best"), RANGES.bestPlayer, f1);
+check("Draft 70+ potential per class (avg)", draftCounts.reduce((a, b) => a + b, 0) / draftCounts.length, RANGES.draft70, f1);
+check("Draft 70+ potential (thinnest class)", Math.min(...draftCounts), RANGES.draft70min, (x) => x.toFixed(0));
 const maxSimMs = Math.max(...seasons.map((s) => s.simMs));
 check("Season sim ms (max)", maxSimMs, [0, 2000], (x) => x.toFixed(0));
 
@@ -122,6 +155,10 @@ lines.push("| Check | Value | Range | |", "|---|---|---|---|");
 for (const c of checks) lines.push(`| ${c.name} | ${c.fmt(c.value)} | ${c.fmt(c.lo)} – ${c.fmt(c.hi)} | ${c.ok ? "ok" : "**FAIL**"} |`);
 lines.push("", `Hitters with 300+ PA (fit): 60 OVR → OPS ${f3(quality.ops60)}, ${f1(quality.war60)} WAR/600; 45 OVR → OPS ${f3(quality.ops45)}, ${f1(quality.war45)} WAR/600 (n=${hitters.length}).`);
 lines.push(`Starters with 100+ IP (fit): 60 OVR → ERA ${f2(quality.era60)}; 45 OVR → ERA ${f2(quality.era45)} (n=${starters.length}).`, "");
+lines.push("## Stars at new game", "", "Org players by current overall; draft = prospects with 70+ true potential in each of the first three classes. After six seasons: see `npm run economy`.", "");
+lines.push("| Seed | 65+ | 70+ | Best | Draft 70+ |", "|---|---|---|---|---|");
+for (const s of stars) lines.push(`| ${s.seed} | ${s.s65} | ${s.s70} | ${s.best} | ${s.classes.join(" / ")} |`);
+lines.push("");
 lines.push("## Per season", "", "| Seed | Year | AVG | OBP | SLG | R/G | ERA | HR ldr | K% | BB% | SB/G | W min | W max |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 for (const s of seasons) {
 	lines.push(`| ${s.seed} | ${s.year} | ${f3(s.avg)} | ${f3(s.obp)} | ${f3(s.slg)} | ${f2(s.rpg)} | ${f2(s.era)} | ${s.hrLeader} | ${f1(s.kPct)} | ${f1(s.bbPct)} | ${f2(s.sbpg)} | ${s.minWins} | ${s.maxWins} |`);

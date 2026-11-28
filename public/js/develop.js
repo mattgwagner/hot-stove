@@ -19,12 +19,32 @@ const EARLY = new Set(["speed", "defense", "stamina"]);
 const r20 = (/** @type {number} */ x) => Math.round(clamp(x, CONFIG.ratingMin, CONFIG.ratingMax));
 
 /**
+ * Young-player volatility (ages <= youngMaxAge after the birthday). Each year a
+ * young player takes two whole-player shocks:
+ *  - a "form" swing of formSd x volatility x youth on current ratings, of which
+ *    only formPot carries into potential (a good or bad year, partly real);
+ *  - with chance rate x volatility, a bust or breakout of min..max on potential,
+ *    `carry` of it on current ratings right away, so the report shows it now,
+ *    not only in the ceiling.
+ * Busts are common and moderate, breakouts rarer and bigger: about mean-neutral
+ * for a player, but skewed, so the right tail grows stars while the middle
+ * doesn't fill up with clubs' kept lucky draws.
+ */
+export const DEV = {
+	youngMaxAge: 25, youthRefAge: 21, formSd: 4, formPot: 0.25, carry: 0.5,
+	reachBase: 45, reachSpan: 10, reachMin: 0.3, reachMax: 1.3,
+	graceFrom: 58, gracePerPoint: 0.07, graceMin: 0.45,
+	bust: { rate: 0.08, min: 3, max: 7 },
+	breakout: { rate: 0.055, min: 5, max: 9 },
+};
+
+/**
  * One year of development for one player (mutates). Exported for tests.
  * Before (effective) peak, each rating closes the gap to potential at a pace that
  * lands on it at peak age; after, it declines at an accelerating rate. Early
- * ratings (speed/defense/stamina) peak 2 years sooner and fade faster. Noise is
- * scaled by volatility; young players' potential also drifts, with rare busts and
- * breakouts.
+ * ratings (speed/defense/stamina) peak 2 years sooner and fade faster, and stars
+ * fade a little slower (DEV grace). Noise is scaled by volatility; young players
+ * also take the whole-player swings, busts and breakouts described at DEV.
  * @param {Player} p
  * @param {import("./rng.js").Rng} rng
  * @returns {"bust"|"breakout"|null}
@@ -33,25 +53,43 @@ export function developPlayer(p, rng) {
 	const pot = /** @type {any} */ (p.potential);
 	const cur = /** @type {any} */ (p.ratings);
 	const vol = p.volatility;
+	const young = p.age <= DEV.youngMaxAge;
+	// Youth multiplier: 1 at DEV.youthRefAge, larger for teenagers, fading to ~0.3 at 25.
+	const youth = young ? clamp((DEV.youngMaxAge + 1 - p.age) / (DEV.youngMaxAge + 1 - DEV.youthRefAge), 0.3, 1.5) : 0;
+	// Fixed draw count regardless of outcome.
+	const roll = rng.next();
+	const size = rng.next();
+	const form = rng.normal(0, 1);
 	/** @type {"bust"|"breakout"|null} */
 	let event = null;
-	if (p.age <= 25) {
-		const roll = rng.next();
-		const pBust = 0.035 * vol, pBreak = 0.035 * vol;
+	if (young) {
+		const pBust = DEV.bust.rate * vol;
 		if (roll < pBust) event = "bust";
-		else if (roll < pBust + pBreak) event = "breakout";
+		else if (roll < pBust + DEV.breakout.rate * vol) event = "breakout";
 	}
-	const shift = event === "bust" ? -rng.range(4, 9) * vol : event === "breakout" ? rng.range(3, 8) * vol : 0;
+	// Whole-player shocks (a real step forward or back moves every tool), unlike
+	// the per-rating noise below, which mostly averages out in the overall.
+	const ev = event === "bust" ? DEV.bust : event === "breakout" ? DEV.breakout : null;
+	// Sized by the ceiling: a 70-potential prospect has far more to gain or lose
+	// than a 42 organizational arm, so the tail stretches and the fringe stays put.
+	const reach = clamp((overall(p, "potential") - DEV.reachBase) / DEV.reachSpan, DEV.reachMin, DEV.reachMax);
+	const jump = ev ? (event === "bust" ? -1 : 1) * (ev.min + size * (ev.max - ev.min)) * reach : 0;
+	const swing = !young ? 0 : form * DEV.formSd * vol * youth;
+	// Stars age a little more gracefully than the fringe (the good ones keep their
+	// jobs and their bat speed): post-peak decline shrinks above graceFrom.
+	const grace = clamp(1 - (overall(p) - DEV.graceFrom) * DEV.gracePerPoint, DEV.graceMin, 1);
+	const potShift = jump + DEV.formPot * swing;
+	const curShift = DEV.carry * jump + swing;
 	for (const k of ratingKeys(p)) {
 		const peak = p.peakAge - (EARLY.has(k) ? 2 : 0);
 		if (p.age <= peak) {
-			if (p.age <= 25) pot[k] = r20(pot[k] + shift + rng.normal(0, 1.0 * vol));
+			if (young) pot[k] = r20(pot[k] + potShift + rng.normal(0, 1.0 * vol));
 			const gap = pot[k] - cur[k];
 			const yearsLeft = Math.max(1, peak - p.age + 1);
-			cur[k] = r20(cur[k] + gap / yearsLeft + rng.normal(0, 1.3 * vol));
+			cur[k] = r20(cur[k] + gap / yearsLeft + curShift + rng.normal(0, 1.3 * vol));
 		} else {
 			const past = p.age - peak;
-			const rate = EARLY.has(k) ? 0.9 + 0.55 * (past - 1) : 0.5 + 0.45 * (past - 1);
+			const rate = (EARLY.has(k) ? 0.9 + 0.55 * (past - 1) : 0.5 + 0.45 * (past - 1)) * grace;
 			cur[k] = r20(cur[k] - rate + rng.normal(0, 0.9 * vol));
 			pot[k] = r20(Math.min(pot[k], Math.max(cur[k], pot[k] - rate)));
 		}

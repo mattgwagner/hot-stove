@@ -21,6 +21,41 @@ export const ratingKeys = (p) => (p.type === "H" ? HITTER_KEYS : PITCHER_KEYS);
 const r20 = (x) => Math.round(clamp(x, CONFIG.ratingMin, CONFIG.ratingMax));
 
 /**
+ * Right tail of the talent distribution, as tiers: a `rate` share of players
+ * drawn around `lift` above the core with their own `sd`. For MLB-quality draws
+ * (core ~46) the first tier puts stars in the 60s and the second, rare one
+ * puts a couple of players a league near 75-80.
+ * @typedef {{rate:number, lift:number, sd:number}} TalentTier
+ */
+/** @type {TalentTier[]} */
+export const TALENT_TAIL = [
+	{ rate: 0.21, lift: 18, sd: 4 },
+	{ rate: 0.006, lift: 30, sd: 3 },
+];
+
+/**
+ * Talent draw (target overall of a player's potential) with a fat right tail: a
+ * normal core plus a few players drawn from each tail tier. The core is shifted
+ * down by the tiers' expected lift, so the mean stays at `mean` and the extra
+ * spread all lands on the top end. Always makes the same number of draws.
+ * @param {Rng} rng
+ * @param {number} mean
+ * @param {number} sd  of the normal core
+ * @param {TalentTier[]} [tail]
+ */
+export function talentDraw(rng, mean, sd, tail = TALENT_TAIL) {
+	const base = mean - tail.reduce((s, t) => s + t.rate * t.lift, 0);
+	let q = rng.normal(base, sd);
+	let u = rng.next();
+	for (const t of tail) {
+		const high = rng.normal(base + t.lift, t.sd);
+		if (u >= 0 && u < t.rate) q = high;
+		u -= t.rate;
+	}
+	return q;
+}
+
+/**
  * Single-number overall on the 20-80 scale, for sorting and display.
  * Hitters: offense weighted over defense, defense counts more at premium spots.
  * Pitchers: SP weights stamina; RP mostly stuff.
@@ -91,7 +126,8 @@ export function makePlayer(rng, o) {
 		potential = {
 			stuff: r20(rng.normal(quality + (p.role === "RP" ? 4 : 0), spread)),
 			control: r20(rng.normal(quality - (p.role === "RP" ? 3 : 0), spread)),
-			stamina: p.role === "SP" ? r20(rng.normal(58, 8)) : r20(rng.normal(32, 6)),
+			// Aces are workhorses: SP stamina tracks quality, so stars aren't capped by it.
+			stamina: p.role === "SP" ? r20(rng.normal(58 + 0.6 * (quality - 50), 7)) : r20(rng.normal(32, 6)),
 		};
 	}
 	p.potential = potential;

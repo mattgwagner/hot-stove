@@ -5,10 +5,10 @@
 //   { year, classIds, order: teamId per pick, picks: [{round, pick, overall, teamId, playerId|null}], current, done }
 // Lifecycle: generateDraftClass at the start of the season (the class is visible
 // all year) -> startDraft after the playoffs -> makePick / aiPick / simDraftToUser
-// -> finishDraft (contracts, farm placement, undrafted prospects removed).
+// -> finishDraft (contracts, farm placement, best undrafted become free agents).
 import { CONFIG } from "./config.js";
 import { stream, clamp } from "./rng.js";
-import { makePlayer, overall, ratingKeys, fullName, posLabel } from "./players.js";
+import { makePlayer, talentDraw, overall, ratingKeys, fullName, posLabel } from "./players.js";
 import { logMove, addNews, getTeam, release, lastStandings, farmValue, contractYear, orgPlayers } from "./contracts.js";
 
 /** @typedef {import("./types.js").GameState} GameState */
@@ -33,6 +33,15 @@ import { logMove, addNews, getTeam, release, lastStandings, farmValue, contractY
  */
 
 /**
+ * Draft talent (target potential overall). Every class has `headliners` prospects
+ * drawn around headMean (the few you dream on: most of them carry 70ish
+ * ceilings, and development decides who gets there); the rest are mostly modest
+ * ceilings with a thin right tail. The rest's mean is set so the whole class
+ * averages `mean`.
+ */
+export const DRAFT_TALENT = { mean: 45.3, headliners: 3, headMean: 70, headSd: 3, sd: 5.5, tail: [{ rate: 0.06, lift: 18, sd: 4 }] };
+
+/**
  * Generate (once) the draft class for `year` (default state.year): 18-22 year
  * olds, mostly modest ceilings with a few real stars, raw current ratings.
  * Seeded by (seed, year, "draft").
@@ -44,10 +53,14 @@ export function generateDraftClass(state, year = state.year) {
 	if (state.draft && state.draft.year === year && state.draft.classIds?.length) return state.draft.classIds;
 	const rng = stream(state.seed, year, "draft");
 	const ids = [];
-	for (let i = 0; i < CONFIG.draftClassSize; i++) {
+	const T = DRAFT_TALENT, n = CONFIG.draftClassSize;
+	const heads = new Set(rng.shuffle([...Array(n).keys()]).slice(0, T.headliners));
+	const restMean = (n * T.mean - T.headliners * T.headMean) / (n - T.headliners);
+	for (let i = 0; i < n; i++) {
 		const age = rng.int(18, 22);
-		const star = rng.chance(0.07);
-		const quality = clamp(star ? rng.normal(63, 5) : rng.normal(45, 6.5), 30, 78);
+		const draw = talentDraw(rng, restMean, T.sd, T.tail);
+		const head = rng.normal(T.headMean, T.headSd);
+		const quality = clamp(heads.has(i) ? head : draw, 30, 84);
 		const readiness = clamp(0.3 + (age - 18) * 0.07 + rng.normal(0, 0.05), 0.2, 0.7);
 		const p = makePlayer(rng, { id: `p${state.nextPlayerId++}`, age, type: rng.chance(0.5) ? "H" : "P", quality, readiness });
 		p.volatility = Math.round(clamp(p.volatility * 1.15, 0.4, 2.2) * 100) / 100;
@@ -258,11 +271,15 @@ export function simDraftToUser(state) {
 	return n;
 }
 
+/** Undrafted free agents kept per club after each draft. */
+const UDFA_PER_TEAM = 2;
+
 /**
  * Close the draft: any remaining picks (the user's included) are auto-picked;
  * draftees get 1-yr minimum contracts and go to the farm, and a club with a full
- * farm releases its least promising farm player for each. Undrafted prospects
- * are removed from the game.
+ * farm releases its least promising farm player for each. The best undrafted
+ * prospects (up to UDFA_PER_TEAM per club) become free agents, so clubs can
+ * fill thin farms in the preseason; the rest are removed from the game.
  * @param {GameState} state
  */
 export function finishDraft(state) {
@@ -280,11 +297,13 @@ export function finishDraft(state) {
 		p.level = "FARM";
 		p.contract = { salary: CONFIG.minSalary, years: 1, kind: "min", signedYear: yr };
 	}
-	for (const id of d.classIds) {
-		const p = state.players[id];
-		if (p && p.prospect) delete state.players[id];
-	}
-	d.classIds = d.classIds.filter((id) => state.players[id]);
+	const undrafted = d.classIds.map((id) => state.players[id]).filter((p) => p && p.prospect)
+		.sort((a, b) => overall(b, "potential") - overall(a, "potential") || (a.id < b.id ? -1 : 1));
+	undrafted.forEach((p, i) => {
+		if (i < UDFA_PER_TEAM * state.teams.length) delete p.prospect;
+		else delete state.players[p.id];
+	});
+	d.classIds = d.classIds.filter((id) => state.players[id]?.drafted?.year === d.year);
 	d.done = true;
 	addNews(state, `The ${d.year} draft is complete`);
 }

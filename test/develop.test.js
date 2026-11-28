@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { stream } from "../public/js/rng.js";
-import { makePlayer, overall } from "../public/js/players.js";
+import { makePlayer, overall, talentDraw } from "../public/js/players.js";
 import { generateLeague } from "../public/js/league.js";
 import { generateDraftClass } from "../public/js/draft.js";
-import { ageAndDevelop, retirements, retireChance, developPlayer } from "../public/js/develop.js";
+import { ageAndDevelop, retirements, retireChance, developPlayer, DEV } from "../public/js/develop.js";
 
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 
@@ -99,4 +99,34 @@ test("retirements clear team and contract and log a transaction", () => {
 	assert.ok(s.transactions.some((t) => t.kind === "retire" && t.players.includes(vet.id)));
 	// Most of the league stays.
 	assert.ok(out.length < Object.keys(s.players).length * 0.15);
+});
+
+test("talentDraw: same mean, fat right tail", () => {
+	const rng = stream("talent");
+	const xs = Array.from({ length: 20000 }, () => talentDraw(rng, 50, 4.5));
+	const m = mean(xs);
+	assert.ok(Math.abs(m - 50) < 0.15, `mean ${m.toFixed(2)}`);
+	const above = (t) => xs.filter((x) => x >= t).length / xs.length;
+	// A plain N(50, 4.5) puts ~0.03% at 62+; the tail puts several percent there.
+	assert.ok(above(62) > 0.05, `62+: ${above(62)}`);
+	assert.ok(above(75) > 0.002, `75+: ${above(75)}`);
+	const below = xs.filter((x) => x <= 38).length / xs.length;
+	assert.ok(below < above(62) / 3, `left tail ${below} stays thin`);
+});
+
+test("young players swing year to year; the swings don't move the cohort mean", () => {
+	const run = (dev) => {
+		const saved = structuredClone(DEV);
+		Object.assign(DEV, dev);
+		const ps = cohort(20, "H", 600, 0.55);
+		const d = ps.map((p, i) => { const b = overall(p); p.age++; developPlayer(p, stream("swing", i)); return overall(p) - b; });
+		Object.assign(DEV, saved);
+		return d;
+	};
+	const calm = run({ formSd: 0, bust: { ...DEV.bust, rate: 0 }, breakout: { ...DEV.breakout, rate: 0 } });
+	const live = run({});
+	const sd = (a) => Math.sqrt(mean(a.map((x) => (x - mean(a)) ** 2)));
+	assert.ok(sd(live) > 2 * sd(calm), `sd ${sd(live).toFixed(2)} vs ${sd(calm).toFixed(2)}`);
+	assert.ok(live.filter((x) => Math.abs(x - mean(live)) >= 5).length / live.length > 0.15, "a +/-5 year is common");
+	assert.ok(Math.abs(mean(live) - mean(calm)) < 0.6, `mean ${mean(live).toFixed(2)} vs ${mean(calm).toFixed(2)}`);
 });

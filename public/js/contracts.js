@@ -293,8 +293,10 @@ export function offseasonContracts(state) {
 			}
 		}
 		const left = cases.filter((c) => state.players[c.playerId].teamId === team.id).sort((a, b) => a.surplus - b.surplus);
-		// Shed arb salary while over budget, keeping enough room to fill a 26-man roster at the minimum.
-		while (left.length && payroll(state, team.id) > team.budget - fillCost(state, team)) {
+		// Shed arb salary while over budget, keeping enough room to fill a 26-man
+		// roster and the rest of the 40-man org at the minimum.
+		const keep = () => Math.max(fillCost(state, team), CONFIG.minSalary * Math.max(0, ORG_MAX - orgPlayers(state, team.id).length));
+		while (left.length && payroll(state, team.id) > team.budget - keep()) {
 			const c = left.shift();
 			nonTender(state, c.playerId);
 			out.nonTendered.push(c.playerId);
@@ -654,12 +656,14 @@ function futureCommit(state, team) {
 }
 
 /**
- * Budget an AI club holds back in FA: enough to fill its roster (by type) at the
- * minimum, and ~2% of budget for preseason bargains.
+ * Budget an AI club holds back in FA: enough to fill its roster (by type) and
+ * its whole 40-man org at the minimum (farmhands cost money too), plus ~2% of
+ * budget for preseason bargains (leftover free agents at post-FA asks).
  * @param {GameState} state @param {Team} team
  */
 function rosterReserve(state, team) {
-	return Math.max(fillCost(state, team) + CONFIG.minSalary, Math.round(team.budget * 0.02));
+	const orgHoles = Math.max(0, ORG_MAX - orgPlayers(state, team.id).length);
+	return Math.max(fillCost(state, team) + CONFIG.minSalary, orgHoles * CONFIG.minSalary) + Math.round(team.budget * 0.02);
 }
 
 /**
@@ -745,7 +749,10 @@ export function runFaRound(state) {
 			.filter((o) => presentValue(o.years, o.salary) >= askPv)
 			.filter((o) => {
 				const t = getTeam(state, o.teamId);
-				return payroll(state, o.teamId) + o.salary <= t.budget && rosterCounts(state, o.teamId).org < ORG_MAX;
+				const org = rosterCounts(state, o.teamId).org;
+				// AI clubs also keep the minimum for the rest of their 40-man org.
+				const keep = o.teamId === state.userTeamId ? 0 : CONFIG.minSalary * Math.max(0, ORG_MAX - org - 1);
+				return payroll(state, o.teamId) + o.salary + keep <= t.budget && org < ORG_MAX;
 			})
 			.map((o) => ({ o, util: presentValue(o.years, o.salary) * (1 + (winPct(state, o.teamId) - 0.5) * 0.1), tie: rng.next() }))
 			.sort((a, b) => b.util - a.util || b.tie - a.tie);
@@ -802,8 +809,9 @@ function bestMlb(org) {
 
 /**
  * Preseason: every AI club makes a legal roster within budget. Signs cheap free
- * agents when the org is short (one-year, post-FA asks), sets the best 26 on the
- * MLB roster (12-14 P), and releases the worst farm players past the farm cap.
+ * agents when the org is short (one-year, post-FA asks), fills its farm back to
+ * the 40-man org (budget permitting), sets the best 26 on the MLB roster
+ * (12-14 P), and releases the worst farm players past the farm cap.
  * The user's club is never touched (its problems are reported) unless
  * `opts.includeUser` is set, e.g. for an "auto-fill my roster" button.
  * @param {GameState} state
@@ -814,6 +822,7 @@ export function aiFillRosters(state, opts = {}) {
 	let signed = 0, released = 0;
 	for (const team of state.teams) {
 		if (team.id === state.userTeamId && !opts.includeUser) continue;
+		const ai = team.id !== state.userTeamId;
 		// 1. Fill the org to a legal MLB roster with cheap free agents.
 		for (let guard = 0; guard < 40; guard++) {
 			const org = orgPlayers(state, team.id);
@@ -829,8 +838,11 @@ export function aiFillRosters(state, opts = {}) {
 				release(state, cut.id);
 				released++;
 			}
-			// Leave enough to fill the remaining holes at the minimum.
-			const room = budgetRoom(state, team.id) - (fillCost(state, team) - CONFIG.minSalary);
+			// Leave enough to fill the remaining holes at the minimum: the whole 40-man
+			// org when the budget allows, else at least the legal roster.
+			const legal = budgetRoom(state, team.id) - (fillCost(state, team) - CONFIG.minSalary);
+			const full = budgetRoom(state, team.id) - (Math.max(fillCost(state, team), CONFIG.minSalary * (ORG_MAX - org.length)) - CONFIG.minSalary);
+			const room = ai && full >= CONFIG.minSalary ? full : legal;
 			const pick = faPool(state)
 				.filter((p) => !want || p.type === want)
 				.map((p) => ({ p, ask: faAsk(state, p.id), war: aiWar(state, team.id, p) }))
@@ -844,7 +856,8 @@ export function aiFillRosters(state, opts = {}) {
 		// WAR, if he fits the budget (cutting the weakest farm player for room).
 		for (let n = 0; n < 6; n++) {
 			const ctx = teamNeeds(state, team.id);
-			const room = budgetRoom(state, team.id);
+			// AI clubs keep the minimum for every other open org spot (step 1c fills them).
+			const room = budgetRoom(state, team.id) - (ai ? CONFIG.minSalary * Math.max(0, ORG_MAX - orgPlayers(state, team.id).length - 1) : 0);
 			const pick = faPool(state)
 				.map((p) => ({ p, ask: faAsk(state, p.id), war: aiWar(state, team.id, p) }))
 				.map((x) => ({ ...x, gain: x.war - (x.p.type === "P" ? ctx.marginalP : ctx.marginalH) }))
@@ -859,6 +872,25 @@ export function aiFillRosters(state, opts = {}) {
 				released++;
 			}
 			signPlayer(state, team.id, pick.p, pick.ask.years, pick.ask.salary);
+			signed++;
+		}
+		// 1c. AI clubs fill the farm: the org back to 40 with the most promising
+		// leftover free agents they can pay (post-FA asks; mostly the minimum),
+		// thinner side first. The user's farm is the user's call.
+		for (let guard = 0; ai && guard < ORG_MAX; guard++) {
+			const org = orgPlayers(state, team.id);
+			if (org.length >= ORG_MAX) break;
+			const np = org.filter((p) => p.type === "P").length;
+			const want = np * 2 < org.length ? "P" : np * 2 > org.length ? "H" : null;
+			// Keep the minimum for the other open spots; short of that, minimum deals only.
+			const spare = budgetRoom(state, team.id) - CONFIG.minSalary * (ORG_MAX - org.length - 1);
+			const room = spare >= CONFIG.minSalary ? spare : Math.min(CONFIG.minSalary, budgetRoom(state, team.id));
+			const pick = faPool(state)
+				.map((p) => ({ p, ask: faAsk(state, p.id), v: farmValue(p) + (want && p.type === want ? 2 : 0) }))
+				.filter((x) => x.ask.salary <= room)
+				.sort((a, b) => b.v - a.v || a.ask.salary - b.ask.salary || (a.p.id < b.p.id ? -1 : 1))[0];
+			if (!pick) break;
+			signPlayer(state, team.id, pick.p, 1, pick.ask.salary);
 			signed++;
 		}
 		// 2. Best 26 on the MLB roster.

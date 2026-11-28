@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { CONFIG } from "../public/js/config.js";
 import { generateLeague } from "../public/js/league.js";
 import { overall, ratingKeys } from "../public/js/players.js";
-import { orgPlayers, rosterCounts } from "../public/js/contracts.js";
+import { orgPlayers, rosterCounts, faPool } from "../public/js/contracts.js";
 import {
 	generateDraftClass, scoutView, isFogged, startDraft, onTheClock, makePick, aiPick, simDraftToUser, finishDraft, availableProspects,
 } from "../public/js/draft.js";
@@ -113,15 +113,22 @@ test("draft order is reverse standings; picks validated; sim stops at the user",
 	assert.equal(makePick(s, USER, mine.id).ok, false, "already taken");
 });
 
-test("finishDraft: draftees on the farm with min deals, farm capped, undrafted removed", () => {
+test("finishDraft: draftees on the farm with min deals, farm capped, best undrafted become free agents", () => {
 	const s = fresh();
 	const ids = generateDraftClass(s);
 	seasonOver(s);
 	startDraft(s);
 	finishDraft(s);
 	assert.equal(onTheClock(s), null);
-	const drafted = ids.filter((id) => s.players[id]);
+	const drafted = ids.filter((id) => s.players[id]?.drafted);
 	assert.equal(drafted.length, CONFIG.draftRounds * CONFIG.teams);
+	const undrafted = ids.filter((id) => s.players[id] && !s.players[id].drafted).map((id) => s.players[id]);
+	assert.ok(undrafted.length > 0 && undrafted.length <= 2 * CONFIG.teams, `${undrafted.length} undrafted kept`);
+	for (const p of undrafted) {
+		assert.ok(!p.prospect && !p.teamId && !p.contract, `${p.id} is a plain free agent`);
+		assert.ok(faPool(s).includes(p));
+	}
+	assert.deepEqual(s.draft.classIds.sort(), drafted.sort(), "the class record keeps only draftees");
 	for (const id of drafted) {
 		const p = s.players[id];
 		assert.equal(p.level, "FARM");
@@ -134,16 +141,18 @@ test("finishDraft: draftees on the farm with min deals, farm capped, undrafted r
 	assert.ok(s.transactions.some((t) => t.kind === "release"), "full farms cut someone");
 });
 
-test("AI boards disagree: the consensus top prospect doesn't always go first", () => {
-	let notFirst = 0;
+test("AI boards disagree: the first picks don't follow the consensus order", () => {
+	// Each class has a few clear headliners, so #1 often goes #1; the boards still
+	// disagree on the order of the top five.
+	let offConsensus = 0;
 	for (let i = 0; i < 8; i++) {
 		const s = fresh(`board-${i}`);
 		generateDraftClass(s);
 		seasonOver(s);
 		startDraft(s);
-		const top = availableProspects(s).sort((a, b) => overall(b, "potential") - overall(a, "potential"))[0];
-		const pick = aiPick(s);
-		if (pick !== top.id) notFirst++;
+		const top = availableProspects(s).sort((a, b) => overall(b, "potential") - overall(a, "potential")).slice(0, 5).map((p) => p.id);
+		const picks = Array.from({ length: 5 }, () => aiPick(s));
+		if (picks.some((id, k) => id !== top[k])) offConsensus++;
 	}
-	assert.ok(notFirst > 0);
+	assert.ok(offConsensus > 0);
 });

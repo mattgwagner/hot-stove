@@ -4,6 +4,10 @@
 // FAKED here (records weighted by MLB roster strength) so this gate doesn't depend
 // on sim.js; swap fakeSeason() for the real sim once it lands.
 //
+// Also gated: every preseason the league stays near 40-man orgs (>= 620 total,
+// no club under 38), and after six seasons the star supply holds (65+ / 70+
+// counts, same targets as the new-game check in balance.mjs).
+//
 // Usage: node scripts/economy.mjs [seasons=10] [seeds=econ-1,econ-2,econ-3] [--verbose] [--real-sim]
 //   --real-sim  play each season with sim.js (simToEnd) instead of the fake records
 //   DPW=4500    env override of CONFIG.dollarsPerWar, to check the economy holds at other price levels
@@ -92,18 +96,32 @@ function snapshot(state) {
 		mlbYoung: mlb.filter((p) => p.age <= 23).length / mlb.length,
 		mlbOvr: mean(mlb.map((p) => overall(p))),
 		org: org.length,
+		minOrg: Math.min(...state.teams.map((t) => org.filter((p) => p.teamId === t.id).length)),
 		fa: fa.length,
 		faGood: fa.filter((p) => projectWar(p) >= 2).length,
+		goodList: fa.filter((p) => projectWar(p) >= 2).map((p) => `${p.id}:${p.age}/${overall(p)}/${projectWar(p).toFixed(1)}/${p.type === "H" ? p.pos : p.role}`).join(" "),
 		payMin: Math.min(...ratios),
 		payAvg: mean(ratios),
 		payMax: Math.max(...ratios),
 		rooms: state.teams.map((t) => t.budget - payroll(state, t.id)).join(","),
 		active: Object.values(state.players).filter((p) => !p.retired).length,
+		stars65: org.filter((p) => overall(p) >= 65).length,
+		stars70: org.filter((p) => overall(p) >= 70).length,
+		best: Math.max(...org.map((p) => overall(p))),
 	};
 }
 
 const f2 = (x) => x.toFixed(2);
 let allFails = [];
+// Star supply after STAR_YEAR seasons of the real offseason loop (draft, development,
+// retirement, contracts, FA), averaged over the seeds. Same targets as the new-game
+// check in balance.mjs: the league keeps its stars instead of regressing to the middle.
+const STAR_YEAR = 6;
+/** Preseason org floors: league-wide total and per club (all clubs are AI here). */
+const ORG_FLOOR_LEAGUE = 620, ORG_FLOOR_CLUB = 38;
+const STAR_RANGES = { stars65: [25, 40], stars70: [6, 12] };
+/** @type {{seed:string, stars65:number, stars70:number, best:number}[]} */
+const starRows = [];
 for (const seed of SEEDS) {
 	const state = generateLeague(seed, "");
 	state.userTeamId = ""; // every club on AI
@@ -149,9 +167,10 @@ for (const seed of SEEDS) {
 		log.push({ year: state.year, retired: ret.length, busts: dev.busts.length, breakouts: dev.breakouts.length, newFA: oc.freeAgents.length, arb: oc.arb.length, nonTender: oc.nonTendered.length, poolStart, signedFa, fillSigned: fill.signed, fillReleased: fill.released });
 	}
 	console.log(`\nseed ${seed}`);
-	console.log("year  mlbAge orgAge  36+   <=23  mlbOvr  org  FA(war2+)  pay/budget min/avg/max   active");
+	console.log("year  mlbAge orgAge  36+   <=23  mlbOvr  org(min)  FA(war2+)  pay/budget min/avg/max   active  65+/70+/best");
 	for (const s of snaps)
-		console.log(`${s.year}  ${s.mlbAge.toFixed(1)}   ${s.orgAge.toFixed(1)}   ${f2(s.mlbOld)}  ${f2(s.mlbYoung)}  ${s.mlbOvr.toFixed(1)}   ${s.org}  ${s.fa}(${s.faGood})    ${f2(s.payMin)}/${f2(s.payAvg)}/${f2(s.payMax)}    ${s.active}`);
+		console.log(`${s.year}  ${s.mlbAge.toFixed(1)}   ${s.orgAge.toFixed(1)}   ${f2(s.mlbOld)}  ${f2(s.mlbYoung)}  ${s.mlbOvr.toFixed(1)}   ${s.org}(${s.minOrg})  ${s.fa}(${s.faGood})    ${f2(s.payMin)}/${f2(s.payAvg)}/${f2(s.payMax)}    ${s.active}   ${s.stars65}/${s.stars70}/${s.best}`);
+	if (snaps.length > STAR_YEAR) starRows.push({ seed, ...snaps[STAR_YEAR] });
 	if (verbose) for (const l of log) console.log(JSON.stringify(l));
 	// Stability gates on the series.
 	const first = snaps[0], last = snaps.at(-1);
@@ -160,12 +179,25 @@ for (const seed of SEEDS) {
 		if (s.mlbOld > 0.1) allFails.push(`${seed} ${s.year}: ${f2(s.mlbOld)} of MLB players are 36+`);
 		if (s.mlbYoung > 0.25) allFails.push(`${seed} ${s.year}: ${f2(s.mlbYoung)} of MLB players are 23 or younger`);
 		if (s.fa > 150) allFails.push(`${seed} ${s.year}: FA pool ${s.fa} after preseason (max 150)`);
-		if (process.env.DEBUG && s.faGood > 0) console.log(s.year, "rooms", s.rooms);
+		if (process.env.DEBUG && s.faGood > 0) console.log(s.year, "rooms", s.rooms, s.goodList);
 		if (s.faGood > 4) allFails.push(`${seed} ${s.year}: ${s.faGood} unsigned 2+ WAR free agents`);
 		if (s.org < CONFIG.teams * CONFIG.mlbRoster || s.org > CONFIG.teams * ORG_MAX) allFails.push(`${seed} ${s.year}: org total ${s.org}`);
+		// Farms refill: the league stays near 40-man orgs (draft + undrafted and leftover free agents).
+		if (s.org < ORG_FLOOR_LEAGUE) allFails.push(`${seed} ${s.year}: org total ${s.org} below ${ORG_FLOOR_LEAGUE}`);
+		if (s.minOrg < ORG_FLOOR_CLUB) allFails.push(`${seed} ${s.year}: a club's org is ${s.minOrg} (min ${ORG_FLOOR_CLUB})`);
 	}
 	if (Math.abs(last.mlbAge - first.mlbAge) > 2) allFails.push(`${seed}: MLB mean age drifted ${f2(first.mlbAge)} -> ${f2(last.mlbAge)}`);
 	if (Math.abs(last.mlbOvr - first.mlbOvr) > 4) allFails.push(`${seed}: MLB mean overall drifted ${f2(first.mlbOvr)} -> ${f2(last.mlbOvr)}`);
+}
+
+if (starRows.length) {
+	const avgOf = (k) => starRows.reduce((a, r) => a + r[k], 0) / starRows.length;
+	console.log(`\nstars after ${STAR_YEAR} seasons: ${starRows.map((r) => `${r.seed} ${r.stars65}/${r.stars70}/${r.best}`).join(", ")} (65+/70+/best)`);
+	for (const [k, [lo, hi]] of Object.entries(STAR_RANGES)) {
+		const v = avgOf(k);
+		console.log(`  ${k} avg ${v.toFixed(1)} (target ${lo}-${hi})`);
+		if (v < lo || v > hi) allFails.push(`players ${k === "stars65" ? "65+" : "70+"} after ${STAR_YEAR} seasons: avg ${v.toFixed(1)} outside ${lo}-${hi}`);
+	}
 }
 
 if (allFails.length) {
