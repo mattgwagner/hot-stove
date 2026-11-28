@@ -17,7 +17,7 @@ import { save } from "../game.js";
  * @property {string} id       player id
  * @property {number} x
  * @property {number} y
- * @property {"menu"|"release"|"extend"|"nontender"} mode
+ * @property {"menu"|"release"|"extend"|"nontender"|"swap"} mode
  * @property {{years:number, salary:number}} [ext]
  * @property {string} [msg]
  */

@@ -2,8 +2,8 @@
 // Your club: MLB and farm tables, and the per-player ⋯ menu (promote/demote,
 // release with dead money, extend, non-tender, trade block).
 import { CONFIG } from "../config.js";
-import { getTeam, rosterCounts, orgPlayers, promote, demote, release, extend, extensionAsk, nonTender, contractYear } from "../contracts.js";
-import { fullName } from "../players.js";
+import { getTeam, rosterCounts, orgPlayers, promote, demote, swapLevels, release, extend, extensionAsk, nonTender, contractYear } from "../contracts.js";
+import { fullName, overall } from "../players.js";
 import { h, table, section } from "./dom.js";
 import { app, act, ui } from "./store.js";
 import { money, bioCols, gradeCols, ratingCols, batCols, pitCols, contractCols, statYear, kindLabel } from "./format.js";
@@ -115,6 +115,25 @@ export function playerMenu(state, m) {
 				h("button", { type: "button", onclick: () => set({ mode: "menu" }) }, "Cancel"),
 			),
 		];
+	} else if (m.mode === "swap") {
+		// Full rosters: a call-up has to send someone down in the same move (and vice versa).
+		const up = p.level === "FARM";
+		const others = orgPlayers(state, p.teamId)
+			.filter((q) => q.level === (up ? "MLB" : "FARM"))
+			.sort((a, b) => (a.type === p.type ? 0 : 1) - (b.type === p.type ? 0 : 1) || (up ? overall(a) - overall(b) : overall(b) - overall(a)))
+			.slice(0, 10);
+		body = [
+			h("p", null, up ? `The MLB roster is full. Call up ${fullName(p)} and send down:` : `The farm is full. Send down ${fullName(p)} and call up:`),
+			h("div", { class: "swaplist" },
+				others.map((q) =>
+					h("button", {
+						type: "button", role: "menuitem",
+						onclick: () => act((s) => (up ? swapLevels(s, p.id, q.id) : swapLevels(s, q.id, p.id)), up ? `${fullName(p)} called up; ${fullName(q)} sent down.` : `${fullName(q)} called up; ${fullName(p)} sent down.`),
+					}, `${fullName(q)} · ${q.type === "H" ? q.pos : q.role} · ${overall(q)}`),
+				),
+			),
+			h("button", { type: "button", onclick: () => set({ mode: "menu" }) }, "Cancel"),
+		];
 	} else if (m.mode === "extend") {
 		body = extendForm(state, p, m, set);
 	} else {
@@ -124,8 +143,16 @@ export function playerMenu(state, m) {
 		body = [
 			h("div", { class: "pmenu-title" }, fullName(p), h("span", { class: "dim" }, ` · ${p.level === "FARM" ? "farm" : p.level || "—"} · ${kindLabel(p.contract)}`)),
 			item("Player card", () => ui(() => { app.panel = { kind: "player", id: p.id }; app.menu = null; })),
-			mine && p.level === "FARM" ? item("Promote to MLB", () => act((s) => promote(s, p.id), `${fullName(p)} called up.`)) : null,
-			mine && p.level === "MLB" ? item("Send to the farm", () => act((s) => demote(s, p.id), `${fullName(p)} sent down.`)) : null,
+			mine && p.level === "FARM"
+				? rosterCounts(state, p.teamId).mlb >= CONFIG.mlbRoster
+					? item("Call up for…", () => set({ mode: "swap" }))
+					: item("Promote to MLB", () => act((s) => promote(s, p.id), `${fullName(p)} called up.`))
+				: null,
+			mine && p.level === "MLB"
+				? rosterCounts(state, p.teamId).farm >= CONFIG.farmMax
+					? item("Send down for…", () => set({ mode: "swap" }))
+					: item("Send to the farm", () => act((s) => demote(s, p.id), `${fullName(p)} sent down.`))
+				: null,
 			mine ? item("Extend…", () => set({ mode: "extend", ext: ext ? { ...ext } : { years: 1, salary: CONFIG.minSalary }, msg: "" }), !ext, ext ? "" : "Not extendable") : null,
 			mine && canNonTender(state, p) ? item("Non-tender…", () => set({ mode: "nontender" })) : null,
 			mine ? item("Release…", () => set({ mode: "release" })) : null,

@@ -186,10 +186,17 @@ label.check { display: inline-flex; align-items: center; gap: 2px; }
 .block { margin: 0 0 16px; min-width: 0; }
 .block-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; flex-wrap: wrap; }
 .block-aside { margin-left: auto; font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* A toast pinned to the viewport, so a result shows wherever the user has scrolled. */
 .flash {
-	margin: 8px 16px 0; padding: 5px 8px 5px 12px; display: flex; align-items: center; gap: 8px;
-	border-left: 4px solid var(--blue); background: var(--sheet); font-size: 13px;
+	position: fixed; z-index: 50; left: 50%; transform: translateX(-50%);
+	bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+	width: max-content; max-width: calc(100vw - 32px);
+	padding: 10px 8px 10px 14px; display: flex; align-items: center; gap: 10px;
+	border: 1px solid var(--rule-strong); border-left: 4px solid var(--blue); background: var(--sheet);
+	font-size: 14px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
 }
+.flash .x { min-width: 40px; min-height: 40px; }
+.swaplist { display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; margin-bottom: 8px; }
 .flash.ok { border-left-color: var(--up); }
 .flash.err { border-left-color: var(--red); color: var(--red); }
 .flash .x { margin-left: auto; }
