@@ -4,7 +4,7 @@
 import { CONFIG } from "../config.js";
 import { getTeam, orgPlayers, payroll } from "../contracts.js";
 import { fullName, posLabel } from "../players.js";
-import { evaluateTrade, counterOffer, whatWouldItTake, executeTrade, isTradeWindowOpen, tradeDeadlineDay, contentionStatus } from "../trade.js";
+import { proposeTrade, whatWouldItTake, executeTrade, isTradeWindowOpen, tradeDeadlineDay, contentionStatus } from "../trade.js";
 import { h, table, section } from "./dom.js";
 import { app, act, ui, scratch } from "./store.js";
 import { money, moneyDelta, plink, gradeCols, warCol, statYear } from "./format.js";
@@ -18,6 +18,8 @@ import { money, moneyDelta, plink, gradeCols, warCol, statYear } from "./format.
  * @property {string} reason
  * @property {Proposal} [proposal]
  * @property {Proposal|null} [counter]
+ * @property {Proposal|null} [package]  what it would take for the same players (when no one-change counter works)
+ * @property {string} [ask]             what would get it done, or a plain no-deal line
  * @property {string[]} [problems]
  */
 
@@ -123,15 +125,17 @@ function summary(state, pr, open, sc) {
 
 /** Submit a proposal (recorded for fatigue). Accepted deals execute immediately. @param {Proposal} pr */
 function propose(pr) {
-	const sc = scratch("trade");
 	const p = { ...pr, give: [...pr.give], get: [...pr.get] };
-	act((s) => {
-		const ev = evaluateTrade(s, p);
-		if (ev.accept) return done(s, p, ev.reason);
-		const counter = ev.issues.length ? null : counterOffer(s, p);
-		/** @type {TradeResult} */
-		sc.result = { kind: "rejected", reason: ev.reason, proposal: p, counter: counter && counter !== p ? counter : null };
-	});
+	act((s) => respond(s, p));
+}
+
+/** Evaluate (recorded) and either execute or store the rejection with its counter / package. @param {GameState} s @param {Proposal} p */
+function respond(s, p) {
+	const sc = scratch("trade");
+	const r = proposeTrade(s, p);
+	if (r.evaluation.accept) return done(s, p, r.evaluation.reason);
+	/** @type {TradeResult} */
+	sc.result = { kind: "rejected", reason: r.evaluation.reason, proposal: p, counter: r.counter, package: r.package, ask: r.ask };
 }
 
 /** @param {GameState} s @param {Proposal} p @param {string} reason */
@@ -150,12 +154,7 @@ function done(s, p, reason) {
 
 /** Accept a counter / suggested package: re-evaluate (recorded), then execute. @param {Proposal} p */
 function acceptDeal(p) {
-	const sc = scratch("trade");
-	act((s) => {
-		const ev = evaluateTrade(s, p);
-		if (ev.accept) return done(s, p, ev.reason);
-		sc.result = { kind: "rejected", reason: ev.reason, proposal: p, counter: null };
-	});
+	act((s) => respond(s, p));
 }
 
 /** @param {Proposal} pr */
@@ -182,6 +181,7 @@ function resultBox(state, r, sc) {
 	}
 	if (r.kind === "rejected" && r.proposal) {
 		const c = r.counter;
+		const pkg = r.package;
 		/** @type {import("./dom.js").Child[]} */
 		const diff = [];
 		if (c) {
@@ -190,22 +190,25 @@ function resultBox(state, r, sc) {
 			const addGet = c.get.filter((id) => !r.proposal.get.includes(id));
 			const dropGet = r.proposal.get.filter((id) => !c.get.includes(id));
 			if (addGive.length) diff.push(h("li", null, dropGive.length ? "Instead of " : "They also want ", dropGive.length ? list(dropGive) : null, dropGive.length ? ", they want " : null, list(addGive)));
+			else if (dropGive.length) diff.push(h("li", null, "You keep ", list(dropGive)));
 			if (dropGet.length) diff.push(h("li", null, "They keep ", list(dropGet)));
 			if (addGet.length) diff.push(h("li", null, "They add ", list(addGet), " (they need the roster room)"));
 		}
+		const deal = c || pkg;
 		return h("div", { class: "result no", id: "trade-result", role: "status" },
 			h("div", { class: "result-reason" }, `“${r.reason}”`),
-			c
+			r.ask ? h("p", { class: "result-ask", id: "trade-ask" }, r.ask) : null,
+			deal
 				? h("div", { class: "counter" },
-						h("h3", null, "Their counter"),
-						h("ul", null, diff),
-						h("p", { class: "small" }, "Full deal: you send ", list(c.give), "; you get ", list(c.get), "."),
+						h("h3", null, c ? "Their counter" : "What it would take"),
+						diff.length ? h("ul", null, diff) : null,
+						h("p", { class: "small" }, "Full deal: you send ", list(deal.give), "; you get ", list(deal.get), "."),
 						h("div", { class: "row" },
-							h("button", { type: "button", class: "primary", id: "trade-accept-counter", onclick: () => acceptDeal(c) }, "Accept counter"),
-							h("button", { type: "button", onclick: () => ui(() => { sc.give = [...c.give]; sc.get = [...c.get]; sc.result = null; }) }, "Load it to edit"),
+							h("button", { type: "button", class: "primary", id: "trade-accept-counter", onclick: () => acceptDeal(deal) }, c ? "Accept counter" : "Make this trade"),
+							h("button", { type: "button", onclick: () => ui(() => { sc.give = [...deal.give]; sc.get = [...deal.get]; sc.result = null; }) }, "Load it to edit"),
 						),
 					)
-				: h("p", { class: "dim small" }, "No counter on the table. Try a different package, or ask what it would take."),
+				: null,
 		);
 	}
 	if (r.kind === "wwit" && r.proposal) {

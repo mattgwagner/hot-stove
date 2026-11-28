@@ -139,7 +139,8 @@ test("teamValue: roster fit (4th catcher worth little) ", () => {
 	const opts = { perceive: false, status: /** @type {const} */ ("middle") };
 	const toNeedy = teamValue(cand, s, "CAN", opts);
 	const toFull = teamValue(cand, s, "DRL", opts);
-	assert.ok(toNeedy > 2 * toFull, `${toNeedy} vs ${toFull}`);
+	// fit is blended with raw value (DEPTH_W), so a backup still counts for something
+	assert.ok(toNeedy > 1.5 * toFull, `${toNeedy} vs ${toFull}`);
 	assert.ok(toFull < surplusValue(cand, s) * 0.6);
 });
 

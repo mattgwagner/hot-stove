@@ -12,9 +12,10 @@
 //     and AI noise is fixed per (season, club, player), so probing can't re-roll it.
 //
 // Coordination notes for other modules:
-//   - The UI must call evaluateTrade() with the default `record: true` for every
-//     proposal the user submits (that's what makes fatigue work). Use
-//     `{record:false}` only for previews the user didn't submit.
+//   - The UI submits every user proposal through proposeTrade(), which records it
+//     (that's what makes fatigue work) and, on a no, attaches what would get it done:
+//     a counter, a whatWouldItTake package, or a plain no-deal line. Use
+//     evaluateTrade `{record:false}` only for previews the user didn't submit.
 //   - payroll() below mirrors contracts.js payroll() (contracts + dead money +
 //     scouting). It's local to keep this module self-contained; keep the formulas
 //     in sync or switch to contracts.js payroll once that's settled.
@@ -52,16 +53,19 @@ export { contentionStatus } from "./value.js";
  * @property {number} required    $K the AI needs to win by
  * @property {string[]} issues    hard blockers (budget, roster, window, invalid)
  * @property {string[]} userRosterWarnings  roster problems the user would have to fix after
+ * @property {{base:number, spot:number, consolidation:number, outgain:number, fatigue:number}} [parts]  $K pieces of `required`
  */
 
 const ORG_MAX = CONFIG.mlbRoster + CONFIG.farmMax;
 // Money thresholds are in WAR-equivalents (x CONFIG.dollarsPerWar, read at call time).
 /** AI must clear: MARGIN_BASE_WAR x $/WAR + MARGIN_RATE x what it gives up (+ premiums). */
-export const MARGIN_BASE_WAR = 0.19;
-export const MARGIN_RATE = 0.1;
+// Tuned with the fair-offer gate in scripts/exploit.mjs: a 10%+ true-surplus overpay that
+// fits the club should usually clear, while every exploit bot stays under its gate.
+export const MARGIN_BASE_WAR = 0.05;
+export const MARGIN_RATE = 0.03;
 const SPOT_COST_WAR = 0.25; // per extra body the AI takes on
 /** The AI must also out-gain the user (as it estimates the user's gain): share of that gain. */
-export const OUTGAIN = 1.0;
+export const OUTGAIN = 0.5;
 const CONSOLIDATION = 0.15; // x (best AI player - best user player), standalone
 const FATIGUE_FREE = 2; // attempts per deal per day before the bar rises
 const FATIGUE_RATE = 0.05; // x aiGives per extra attempt
@@ -234,7 +238,7 @@ export function evaluateTrade(state, proposal, opts = {}) {
 	const salOut = salaryOf(state, get);
 	const aiPay = payroll(state, toTeam);
 	const aiPayAfter = aiPay - salOut + salIn;
-	if (aiPayAfter > team(state, toTeam).budget && aiPayAfter > aiPay) res.issues.push("That's a lot of salary for a club in our spot.");
+	if (aiPayAfter > team(state, toTeam).budget && aiPayAfter > aiPay) res.issues.push("That's too much salary for us.");
 	const userPay = payroll(state, fromTeam);
 	const userPayAfter = userPay - salIn + salOut;
 	if (userPayAfter > team(state, fromTeam).budget && userPayAfter > userPay) res.issues.push("That would put you over your payroll budget.");
@@ -263,11 +267,12 @@ export function evaluateTrade(state, proposal, opts = {}) {
 	required += outgain;
 	const fatigue = attempt > FATIGUE_FREE ? (attempt - FATIGUE_FREE) * (FATIGUE_FLAT_WAR * W + FATIGUE_RATE * givesBase) : 0;
 	required += fatigue;
+	res.parts = { base: Math.round(MARGIN_BASE_WAR * W + MARGIN_RATE * givesBase), spot: Math.round(spot), consolidation: Math.round(consolidation), outgain: Math.round(outgain), fatigue: Math.round(fatigue) };
 	res.required = Math.round(required);
 	res.margin = Math.round(pv.net - required);
 	res.accept = res.issues.length === 0 && res.margin >= 0;
 
-	// Reason.
+	// Reason: the single biggest thing standing in the way, in GM voice.
 	const seed = `${state.seed}|${dealKey(proposal, state)}|${give.join(",")}`;
 	if (res.accept) {
 		res.reason = pickLine(seed, ["You've got a deal.", "We can do that.", "Done. Pleasure doing business.", "We'll take it."]);
@@ -276,22 +281,39 @@ export function evaluateTrade(state, proposal, opts = {}) {
 	} else if (fatigue > 0 && pv.net - (required - fatigue) >= 0) {
 		res.reason = "We've been around on this one enough today. Our answer's no.";
 	} else {
-		const short = -res.margin;
-		const status = pv.status;
-		const sumUser = give.reduce((s, id) => s + Math.max(0, sv(id)), 0);
-		const getPlayers = get.map((id) => aiPerception(state.players[id], state, toTeam));
-		const youngStar = getPlayers.find((p) => p.age <= 25 && projectWar(p, 3) > projectWar(p, 0) + 0.8 && sv(p.id) > 1.9 * W);
-		if (extraBodies > 0 && sumUser >= bestAi && (spot + consolidation) > short * 0.4) res.reason = "We'd rather have one good player than a handful of okay ones.";
-		else if (outgain > short * 0.6 && outgain > 0.4 * W) res.reason = "You need this more than we do. That costs extra.";
-		else if (consolidation > short * 0.5) res.reason = "He's the best player in the deal. You'll have to pay for that.";
-		else if (pv.gets < 0) res.reason = "We'd be taking on a contract we don't want.";
-		else if (youngStar) res.reason = "We'd be selling low on him.";
-		else if (status === "contender" && get.some((id) => projectWar(state.players[id], 0) >= 2)) res.reason = "We're trying to win now. That makes this year's club worse.";
-		else if (status === "rebuilding" && salIn > salOut + 0.4 * W) res.reason = "We're building for later. That's a lot of salary for a club in our spot.";
-		else if (short < Math.max(0.3 * W, 0.15 * required)) res.reason = "Close. You're not quite there.";
-		else res.reason = pickLine(seed, ["Not enough coming back for us.", "We need more than that.", "That doesn't move the needle for us."]);
+		res.reason = whyNot(state, proposal, pv, { short: -res.margin, required, spot, consolidation, outgain, seed });
 	}
 	return res;
+}
+
+/**
+ * The main reason a valuation came up short (no hard issues).
+ * @param {GameState} state @param {Proposal} pr
+ * @param {{gets:number, gives:number, net:number, status:import("./value.js").Contention}} pv
+ * @param {{short:number, required:number, spot:number, consolidation:number, outgain:number, seed:string}} o
+ */
+function whyNot(state, pr, pv, o) {
+	const W = CONFIG.dollarsPerWar;
+	const { toTeam, give, get } = pr;
+	const sv = (/** @type {string} */ id) => perceivedSurplus(state.players[id], state, toTeam);
+	const seen = (/** @type {string} */ id) => aiPerception(state.players[id], state, toTeam);
+	const war0 = (/** @type {string[]} */ ids) => ids.reduce((s, id) => s + Math.max(0, projectWar(seen(id), 0)), 0);
+	const salIn = salaryOf(state, give);
+	const salOut = salaryOf(state, get);
+	const sumIn = give.reduce((s, id) => s + Math.max(0, sv(id)), 0);
+	const bestAi = get.length ? Math.max(...get.map(sv)) : 0;
+	const youngStar = get.map(seen).find((p) => p.age <= 25 && projectWar(p, 3) > projectWar(p, 0) + 0.8 && sv(p.id) > 1.9 * W);
+	if (give.length > get.length && sumIn >= bestAi && o.spot + o.consolidation > o.short * 0.4) return "We'd rather have one good player than a handful of okay ones.";
+	if (pv.gets < 0) return salIn > salOut ? "That's too much salary for us." : "We'd be taking on a contract we don't want.";
+	if (pv.status === "contender" && war0(get) >= 1 && war0(give) < 0.85 * war0(get)) return "We're contending; we need help now, not prospects.";
+	if (pv.status === "rebuilding" && salIn > salOut + 0.2 * W) return "We're rebuilding. That's too much salary for us.";
+	if (pv.status === "rebuilding" && give.some((id) => state.players[id].age >= 30)) return "We're rebuilding; we want young players, not veterans.";
+	if (o.outgain > o.short * 0.6 && o.outgain > 0.4 * W) return "You need this more than we do. That costs extra.";
+	if (o.consolidation > o.short * 0.5) return "He's the best player in the deal. You'll have to pay for that.";
+	if (give.length && sumIn > 0.5 * W && pv.gets < 0.6 * sumIn) return give.length === 1 ? "We don't have a spot for him." : "We don't have spots for those guys.";
+	if (youngStar) return "We'd be selling low on him.";
+	if (o.short < Math.max(0.3 * W, 0.15 * o.required)) return "Close. You're not quite there.";
+	return pickLine(o.seed, ["Not enough coming back for us.", "We need more than that.", "That doesn't move the needle for us."]);
 }
 
 // ---------------------------------------------------------------- counters
@@ -338,7 +360,7 @@ function withRoom(state, pr) {
 export function counterOffer(state, proposal) {
 	const ev = evaluateTrade(state, proposal, { record: false });
 	if (ev.accept) return proposal;
-	if (invalid(state, proposal) || !isTradeWindowOpen(state)) return null;
+	if (invalid(state, proposal) || !isTradeWindowOpen(state) || talksCount(state, proposal) >= FATIGUE_MAX) return null;
 	/** @type {{pr:Proposal|null, cost:number, margin:number}} */
 	const best = { pr: null, cost: Infinity, margin: Infinity };
 	/** @param {Proposal} pr @param {number} cost */
@@ -364,6 +386,15 @@ export function counterOffer(state, proposal) {
 	if (proposal.get.length > 1) {
 		for (const id of proposal.get) consider({ ...proposal, get: proposal.get.filter((x) => x !== id) }, cost(state.players[id]));
 	}
+	// blocked only by roster room or payroll: the same deal with an AI throw-in, or one
+	// fewer piece from the user (a better deal for them, so it only clears when value wasn't the problem)
+	if (ev.issues.length) {
+		const roomy = withRoom(state, proposal);
+		if (roomy !== proposal) consider(roomy, 0);
+		if (proposal.give.length > 1 || proposal.get.length) {
+			for (const id of proposal.give) consider({ ...proposal, give: proposal.give.filter((x) => x !== id) }, -cost(state.players[id]));
+		}
+	}
 	return best.pr;
 }
 
@@ -377,6 +408,15 @@ export function counterOffer(state, proposal) {
  * @returns {{proposal:Proposal, evaluation:Evaluation}|null}
  */
 export function whatWouldItTake(state, toTeam, getIds) {
+	return buildPackage(state, toTeam, getIds, true);
+}
+
+/**
+ * whatWouldItTake's search; `record` says whether the ask counts toward fatigue.
+ * @param {GameState} state @param {string} toTeam @param {string[]} getIds @param {boolean} record
+ * @returns {{proposal:Proposal, evaluation:Evaluation}|null}
+ */
+function buildPackage(state, toTeam, getIds, record) {
 	const fromTeam = state.userTeamId;
 	/** @type {Proposal} */
 	let pr = { fromTeam, toTeam, give: [], get: [...getIds] };
@@ -385,7 +425,7 @@ export function whatWouldItTake(state, toTeam, getIds) {
 		const p = state.players[id];
 		if (!p || p.teamId !== toTeam) return null;
 	}
-	recordTalk(state, pr);
+	if (record) recordTalk(state, pr);
 	const pool = orgPlayers(state, fromTeam);
 	for (let step = 0; step < 4; step++) {
 		let closer = null;
@@ -435,6 +475,85 @@ export function whatWouldItTake(state, toTeam, getIds) {
 		}
 	}
 	return { proposal: pr, evaluation: ev };
+}
+
+// ---------------------------------------------------------------- the user's proposal
+
+/**
+ * @typedef {object} TradeResponse
+ * @property {Evaluation} evaluation   the recorded evaluation of the proposal as made
+ * @property {Proposal|null} counter    a modified deal the AI would accept (null when accepted or none found)
+ * @property {Proposal|null} package    what it would take for the same players, when no one-change counter works
+ * @property {string} ask               what would get it done, in GM voice ("" when accepted)
+ */
+
+/**
+ * The user submits a proposal: evaluate it (recorded for fatigue) and, on a no, say what
+ * would get it done: a one-change counter the AI would accept, else a whatWouldItTake
+ * package for the same players, else a plain "we're not moving him".
+ * @param {GameState} state
+ * @param {Proposal} proposal
+ * @returns {TradeResponse}
+ */
+export function proposeTrade(state, proposal) {
+	const evaluation = evaluateTrade(state, proposal);
+	/** @type {TradeResponse} */
+	const out = { evaluation, counter: null, package: null, ask: "" };
+	if (evaluation.accept) return out;
+	if (invalid(state, proposal)) return out;
+	if (!isTradeWindowOpen(state)) return { ...out, ask: "The window reopens at the draft." };
+	if (talksCount(state, proposal) > FATIGUE_MAX) return { ...out, ask: "Call us tomorrow if you want to talk again." };
+	const c = counterOffer(state, proposal);
+	if (c && c !== proposal) return { ...out, counter: c, ask: askLine(state, proposal, c, evaluation.issues[0]) };
+	const pkg = proposal.get.length ? buildPackage(state, proposal.toTeam, proposal.get, false) : null;
+	if (pkg && evaluateTrade(state, pkg.proposal, { record: false, extraAttempts: 1 }).accept) {
+		return { ...out, package: pkg.proposal, ask: `For ${names(state, proposal.get)}, we'd want ${names(state, pkg.proposal.give)}.` };
+	}
+	// counters are checked as the next attempt; near the daily limit that's what fails
+	if (talksCount(state, proposal) + 1 >= FATIGUE_MAX) return { ...out, ask: "Call us tomorrow if you want to talk again." };
+	const issue = evaluation.issues[0] ?? "";
+	if (/your payroll/.test(issue)) return { ...out, ask: "Clear some payroll first, then call us back." };
+	if (/salary/.test(issue)) return { ...out, ask: "We can't add payroll right now, so there's no deal here." };
+	if (/40-man/.test(issue)) return { ...out, ask: "We can't make the roster room for that." };
+	if (!proposal.get.length) return { ...out, ask: "We're not interested at any price." };
+	return { ...out, ask: proposal.get.length === 1 ? "We're not moving him." : "We're not moving those guys." };
+}
+
+/** @param {GameState} state @param {string[]} ids */
+const names = (state, ids) => ids.map((id) => fullName(state.players[id])).join(" and ");
+
+/**
+ * What kind of player the AI wants back, from the piece its counter adds.
+ * @param {GameState} state @param {string} toTeam @param {Player} p
+ */
+function wantLine(state, toTeam, p) {
+	const kind = p.type === "P" ? "arm" : "bat";
+	if (contentionStatus(state, toTeam) === "contender" && p.level === "MLB" && projectWar(p, 0) >= 1.5) return `We'd need a big-league ${kind} back.`;
+	if (p.age <= 25) return `We'd need a young ${kind} back.`;
+	return `We'd need ${kind === "arm" ? "an arm" : "a bat"} back.`;
+}
+
+/**
+ * The counter in one sentence or two: what changes from the user's proposal. When a
+ * hard issue (payroll, 40-man) blocked the deal, the counter is about fixing that.
+ * @param {GameState} state @param {Proposal} pr @param {Proposal} c @param {string} [issue]
+ */
+function askLine(state, pr, c, issue) {
+	const addGive = c.give.filter((id) => !pr.give.includes(id));
+	const dropGive = pr.give.filter((id) => !c.give.includes(id));
+	const addGet = c.get.filter((id) => !pr.get.includes(id));
+	const dropGet = pr.get.filter((id) => !c.get.includes(id));
+	const money = issue !== undefined && /salary|payroll/.test(issue);
+	const why = (/** @type {string} */ id) => (issue === undefined || /short of/.test(issue) ? [wantLine(state, c.toTeam, state.players[id])] : []);
+	const done = money ? "to make the money work and it's done." : "and it's done.";
+	/** @type {string[]} */
+	const parts = [];
+	if (addGive.length && dropGive.length) parts.push(...why(addGive[0]), `Make it ${names(state, addGive)} instead of ${names(state, dropGive)} ${done}`);
+	else if (addGive.length) parts.push(...why(addGive[0]), `Add ${names(state, addGive)} ${done}`);
+	else if (dropGive.length) parts.push(`Leave ${names(state, dropGive)} out of it and it's done.`);
+	if (dropGet.length) parts.push(`We keep ${names(state, dropGet)}, and it's done.`);
+	if (addGet.length) parts.push(`We'd send ${names(state, addGet)} along to clear the roster spot.`);
+	return parts.join(" ");
 }
 
 // ---------------------------------------------------------------- execution

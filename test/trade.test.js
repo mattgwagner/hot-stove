@@ -6,6 +6,7 @@ import { CONFIG } from "../public/js/config.js";
 import { orgPlayers, packageValue, perceivedSurplus, surplusValue } from "../public/js/value.js";
 import {
 	evaluateTrade, counterOffer, whatWouldItTake, executeTrade, isTradeWindowOpen, tradeDeadlineDay, contentionStatus, payroll,
+	proposeTrade, MARGIN_BASE_WAR,
 } from "../public/js/trade.js";
 
 const USER = "ELM";
@@ -57,7 +58,8 @@ test("accept implies the AI wins by its required margin; even trades are decline
 			accepted++;
 			assert.ok(ev.margin >= 0 && ev.aiGets - ev.aiGives >= ev.required && ev.required > 0);
 		}
-		if (Math.abs(ev.aiGets - ev.aiGives) < 1000) {
+		// dead even = inside the AI's flat margin
+		if (Math.abs(ev.aiGets - ev.aiGives) < MARGIN_BASE_WAR * CONFIG.dollarsPerWar) {
 			assert.equal(ev.accept, false, "dead-even deal accepted");
 			evenDeclined++;
 		}
@@ -80,10 +82,11 @@ test("lopsided deals: a gift is accepted, a star for nothing is not", () => {
 test("quantity for quality: three decent players don't buy a club's best player", () => {
 	const s = fresh();
 	makeRoom(s, AI, 3);
-	const star = bySurplus(s, AI)[0];
+	let tried = 0;
+	// the club's best few players (the very best can be out of reach of any trio)
+	for (const star of bySurplus(s, AI).slice(0, 4)) {
 	const v = perceivedSurplus(star, s, AI);
 	const pool = bySurplus(s, USER).filter((p) => perceivedSurplus(p, s, AI) < 0.5 * v && perceivedSurplus(p, s, AI) > 0.15 * v);
-	let tried = 0;
 	for (let i = 0; i + 2 < pool.length && tried < 15; i++) {
 		for (let j = i + 1; j + 1 < pool.length && tried < 15; j++) {
 			const trio = [pool[i], pool[j], pool[j + 1]];
@@ -93,6 +96,7 @@ test("quantity for quality: three decent players don't buy a club's best player"
 			const ev = evaluateTrade(s, { fromTeam: USER, toTeam: AI, give: trio.map((p) => p.id), get: [star.id] }, { record: false });
 			assert.equal(ev.accept, false, `3-for-1 at ${(sum / v).toFixed(2)}x accepted`);
 		}
+	}
 	}
 	assert.ok(tried > 0, "no 3-for-1 packages found to test");
 });
@@ -158,7 +162,69 @@ test("whatWouldItTake builds a package the AI accepts", () => {
 	assert.ok(w, "no package");
 	assert.equal(w.evaluation.accept, true);
 	assert.ok(w.proposal.give.length >= 1 && w.proposal.give.length <= 4);
-	assert.deepEqual(w.proposal.get, [target.id]);
+	assert.equal(w.proposal.get[0], target.id);
+	// anything else on their side is a throw-in for 40-man room
+	for (const id of w.proposal.get.slice(1)) assert.equal(s.players[id].teamId, AI);
+	assert.ok(orgPlayers(s, AI).length - w.proposal.get.length + w.proposal.give.length <= CONFIG.mlbRoster + CONFIG.farmMax);
+});
+
+test("proposeTrade: every no says why and what would get it done", () => {
+	const s = fresh();
+	const mine = orgPlayers(s, USER);
+	const theirs = orgPlayers(s, AI);
+	let nos = 0, counters = 0, packages = 0;
+	for (let i = 0; i < 40; i++) {
+		const give = [mine[(i * 3) % mine.length].id];
+		if (i % 3 === 0) give.push(mine[(i * 5 + 1) % mine.length].id);
+		const pr = { fromTeam: USER, toTeam: AI, give: [...new Set(give)], get: [theirs[(i * 7) % theirs.length].id] };
+		s.tradeTalks = undefined;
+		const r = proposeTrade(s, pr);
+		assert.ok(r.evaluation.reason.length > 3);
+		if (r.evaluation.accept) {
+			assert.equal(r.counter, null);
+			assert.equal(r.ask, "");
+			continue;
+		}
+		nos++;
+		assert.ok(r.ask.length > 3, `no ask for "${r.evaluation.reason}"`);
+		const deal = r.counter ?? r.package;
+		if (deal) {
+			if (r.counter) counters++;
+			else packages++;
+			// it's a real offer: the AI takes it as the user's next attempt
+			assert.equal(evaluateTrade(s, deal).accept, true, r.ask);
+			// and the ask names who's added
+			for (const id of deal.give.filter((x) => !pr.give.includes(x))) assert.ok(r.ask.includes(s.players[id].last), r.ask);
+		} else assert.match(r.ask, /not moving|not interested|tomorrow|payroll|roster room/);
+	}
+	assert.ok(nos > 0 && counters > 0, `${nos} nos, ${counters} counters, ${packages} packages`);
+});
+
+test("proposeTrade: roster-blocked deals still get a counter", () => {
+	const s = fresh();
+	assert.equal(orgPlayers(s, AI).length, 40);
+	const mine = bySurplus(s, USER);
+	const theirWorst = bySurplus(s, AI).at(-1);
+	const r = proposeTrade(s, { fromTeam: USER, toTeam: AI, give: [mine[0].id, mine[1].id], get: [theirWorst.id] });
+	assert.equal(r.evaluation.accept, false);
+	assert.match(r.evaluation.reason, /40-man/);
+	assert.ok(r.counter, r.ask);
+	assert.equal(evaluateTrade(s, r.counter, { record: false }).issues.length, 0);
+});
+
+test("proposeTrade: says so plainly when nothing works", () => {
+	const s = fresh();
+	const star = bySurplus(s, AI)[0];
+	// strip the user's org down to its least valuable players
+	for (const p of bySurplus(s, USER).slice(0, -6)) {
+		p.teamId = null;
+		p.level = null;
+	}
+	const r = proposeTrade(s, { fromTeam: USER, toTeam: AI, give: [], get: [star.id] });
+	assert.equal(r.evaluation.accept, false);
+	assert.equal(r.counter, null);
+	assert.equal(r.package, null);
+	assert.equal(r.ask, "We're not moving him.");
 });
 
 test("executeTrade moves players, keeps levels, logs, and flags user roster problems", () => {

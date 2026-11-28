@@ -207,7 +207,7 @@ const OWN_NOISE_SD = 0.3; // clubs know their own guys better
  * Clubs shade other teams' players down a bit (they know they're being shopped the
  * ones they overrate): the winner's-curse guard against users cherry-picking noise.
  */
-const SKEPTIC = 0.5;
+const SKEPTIC = 0.25;
 
 /**
  * The player as AI club `teamId` sees him: true ratings plus small deterministic
@@ -405,8 +405,13 @@ function computeContention(state) {
 
 // ---------------------------------------------------------------- team value
 
-/** How much year y's depth chart (vs. raw sum of WAR) matters: the roster turns over. */
-const DEPTH_W = [1, 0.7, 0.4, 0.2];
+/**
+ * How much year y's depth chart (vs. raw sum of WAR) matters: the roster turns over,
+ * and a useful player who doesn't start today is still depth and a trade chip.
+ * (Was [1, 0.7, 0.4, 0.2]: clubs then valued a non-starter at almost nothing and
+ * turned down most fair offers.)
+ */
+const DEPTH_W = [0.6, 0.4, 0.2, 0.1];
 /** Weight on WAR by projection year, by contention. */
 const WAR_W = {
 	contender: [1.15, 1.0, 0.9, 0.85, 0.8, 0.8, 0.8, 0.8],
